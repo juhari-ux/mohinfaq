@@ -69,3 +69,6 @@ In `ios/Runner/Info.plist`:
 
 ## Notes
 - Marker long-press isn't reliably supported; bottom sheet is shown on marker tap.
+
+##
+- Nak Quesillo!
