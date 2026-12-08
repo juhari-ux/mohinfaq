@@ -25,31 +25,88 @@ String formatQty(num v) {
   return s.endsWith('.') ? s.substring(0, s.length - 1) : s;
 }
 
+/// Item induk dalam katalog (jadual aid_items).
+class AidItem {
+  final String id;
+  final String name;
+  final String unit;
+  final DateTime? archivedAt;
+
+  const AidItem({
+    this.id = '',
+    required this.name,
+    required this.unit,
+    this.archivedAt,
+  });
+
+  bool get isArchived => archivedAt != null;
+
+  factory AidItem.fromMap(Map<String, dynamic> map) => AidItem(
+        id: (map['id'] ?? '').toString(),
+        name: (map['name'] ?? '').toString(),
+        unit: (map['unit'] ?? '').toString(),
+        archivedAt: parseDateTime(map['archived_at']),
+      );
+
+  static AidItem? tryFromMap(Map<String, dynamic> map) {
+    try {
+      final i = AidItem.fromMap(map);
+      return i.id.isEmpty ? null : i;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, dynamic> toInsertMap() =>
+      {'name': name.trim(), 'unit': unit.trim()};
+}
+
 class AidPackageItem {
   final String id;
   final String packageId;
-  final String itemName;
+  final String itemId;
+
+  /// Dari embed aid_items (atau snapshot rekod bantuan).
+  final AidItem? item;
   final double quantity;
-  final String unit;
   final int sortOrder;
 
   const AidPackageItem({
     this.id = '',
     this.packageId = '',
-    required this.itemName,
+    required this.itemId,
+    this.item,
     required this.quantity,
-    required this.unit,
     this.sortOrder = 0,
   });
 
+  String get itemName => item?.name ?? '';
+  String get unit => item?.unit ?? '';
+
   factory AidPackageItem.fromMap(Map<String, dynamic> map) {
+    final raw = map['aid_items'];
     return AidPackageItem(
       id: (map['id'] ?? '').toString(),
       packageId: (map['package_id'] ?? '').toString(),
-      itemName: (map['item_name'] ?? '').toString(),
+      itemId: (map['item_id'] ?? '').toString(),
+      item: raw is Map<String, dynamic> ? AidItem.tryFromMap(raw) : null,
       quantity: parseNum(map['quantity']) ?? 0,
-      unit: (map['unit'] ?? '').toString(),
       sortOrder: parseInt(map['sort_order']) ?? 0,
+    );
+  }
+
+  /// Baris snapshot aid_record_package_items (nama dan unit disalin semasa diberi).
+  factory AidPackageItem.fromSnapshot(Map<String, dynamic> map) {
+    final itemId = (map['item_id'] ?? '').toString();
+    return AidPackageItem(
+      packageId: (map['package_id'] ?? '').toString(),
+      itemId: itemId,
+      item: AidItem(
+        id: itemId,
+        name: (map['item_name'] ?? '').toString(),
+        unit: (map['unit'] ?? '').toString(),
+      ),
+      quantity: parseNum(map['quantity']) ?? 0,
     );
   }
 
@@ -58,16 +115,14 @@ class AidPackageItem {
 
   Map<String, dynamic> toInsertMap(String forPackageId) => {
         'package_id': dbId(forPackageId),
-        'item_name': itemName.trim(),
+        'item_id': dbId(itemId),
         'quantity': quantity,
-        'unit': unit.trim(),
         'sort_order': sortOrder,
       };
 
   Map<String, dynamic> toUpdateMap() => {
-        'item_name': itemName.trim(),
+        'item_id': dbId(itemId),
         'quantity': quantity,
-        'unit': unit.trim(),
       };
 }
 
@@ -123,23 +178,33 @@ class AidPackage {
 }
 
 /// Satu pakej dalam rekod bantuan beserta bilangannya.
+/// [items] ialah snapshot isi pakej semasa diberi (bukan isi pakej semasa).
 class AidRecordPackage {
   final String packageId;
   final int quantity;
   final AidPackage? package;
+  final List<AidPackageItem> items;
 
   const AidRecordPackage({
     required this.packageId,
     required this.quantity,
     this.package,
+    this.items = const [],
   });
 
   factory AidRecordPackage.fromMap(Map<String, dynamic> map) {
     final raw = map['aid_packages'];
+    final snap = map['aid_record_package_items'];
+    final items = <AidPackageItem>[
+      if (snap is List)
+        for (final e in snap)
+          if (e is Map<String, dynamic>) AidPackageItem.fromSnapshot(e),
+    ]..sort((a, b) => a.itemName.compareTo(b.itemName));
     return AidRecordPackage(
       packageId: (map['package_id'] ?? '').toString(),
       quantity: parseInt(map['quantity']) ?? 1,
       package: raw is Map<String, dynamic> ? AidPackage.tryFromMap(raw) : null,
+      items: items,
     );
   }
 
@@ -148,23 +213,28 @@ class AidRecordPackage {
         'quantity': quantity,
       };
 
-  /// "Pakej A x2: beras 10 kg, minyak masak 1 liter"
+  /// "Pakej A x2: beras 10 kg, minyak masak 1 liter" (dari snapshot)
   String describe() {
     final name = package?.name ?? 'Pakej';
-    final items = package?.itemsSummary ?? '';
-    return items.isEmpty ? '$name x$quantity' : '$name x$quantity: $items';
+    final summary = items.map((i) => i.label).join(', ');
+    return summary.isEmpty ? '$name x$quantity' : '$name x$quantity: $summary';
   }
 }
 
 /// Baris ringkasan stok: jumlah setiap barang dalam satu aktiviti.
 class StockLine {
+  final String itemId;
   final String itemName;
   final String unit;
   final double total;
   const StockLine(
-      {required this.itemName, required this.unit, required this.total});
+      {this.itemId = '',
+      required this.itemName,
+      required this.unit,
+      required this.total});
 
   factory StockLine.fromMap(Map<String, dynamic> m) => StockLine(
+        itemId: (m['item_id'] ?? '').toString(),
         itemName: (m['item_name'] ?? '').toString(),
         unit: (m['unit'] ?? '').toString(),
         total: parseNum(m['total_quantity']) ?? 0,

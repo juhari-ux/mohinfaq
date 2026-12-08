@@ -4,14 +4,13 @@ import '../providers/auth_providers.dart';
 import '../screens/login_screen.dart';
 import '../models/recipient.dart';
 import '../models/aid_record.dart';
-import '../screens/activities_screen.dart';
 import '../screens/aid_form_screen.dart';
 import '../screens/recipient_form_screen.dart';
 import '../screens/recipient_search_screen.dart';
 import '../widgets/auth_guard.dart';
 import '../screens/detail_screen.dart';
-import '../screens/list_screen.dart';
-import '../screens/map_screen.dart';
+import '../providers/navigation_providers.dart';
+import '../screens/main_shell.dart';
 
 class AppRoutes {
   static const list = '/';
@@ -36,7 +35,7 @@ class AppRouter {
   static Route<dynamic> onGenerateRoute(RouteSettings settings) {
     switch (settings.name) {
       case AppRoutes.list:
-        return MaterialPageRoute(builder: (_) => const ListScreen());
+        return MaterialPageRoute(builder: (_) => const MainShell());
       case AppRoutes.add:
         return MaterialPageRoute(
             builder: (_) => const AuthGuard(child: RecipientSearchScreen()));
@@ -44,7 +43,9 @@ class AppRouter {
         return MaterialPageRoute(
             builder: (_) => const AuthGuard(child: RecipientFormScreen()));
       case AppRoutes.map:
-        return MaterialPageRoute(builder: (_) => const MapScreen());
+        // Alias pautan lama: pilih tab Laporan.
+        return MaterialPageRoute(
+            builder: (_) => const MainShell(initialTab: AppTab.laporan));
       case AppRoutes.detail:
         final d = settings.arguments;
         if (d is! Recipient) return _notFound();
@@ -64,9 +65,10 @@ class AppRouter {
                 child:
                     AidFormScreen(recipient: a.recipient, record: a.record)));
       case AppRoutes.activities:
+        // Alias pautan lama: tab Aktiviti (tab sendiri dikawal AuthGuard
+        // adminOnly; bukan admin jatuh ke tab pertama).
         return MaterialPageRoute(
-            builder: (_) =>
-                const AuthGuard(adminOnly: true, child: ActivitiesScreen()));
+            builder: (_) => const MainShell(initialTab: AppTab.aktiviti));
       default:
         return _notFound();
     }

@@ -406,14 +406,14 @@ class _AidHistory extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionTitle(title: 'Sejarah bantuan', icon: Icons.history),
+        const SectionTitle(title: 'Sejarah sumbangan', icon: Icons.history),
         const SizedBox(height: AppSpace.sm),
         history.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => AppCard(
             child: Row(children: [
               const Expanded(
-                  child: Text('Sejarah bantuan tidak dapat dimuatkan.')),
+                  child: Text('Sejarah sumbangan tidak dapat dimuatkan.')),
               TextButton(
                 onPressed: () =>
                     ref.invalidate(aidHistoryProvider(recipient.id)),

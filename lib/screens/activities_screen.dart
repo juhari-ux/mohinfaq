@@ -7,6 +7,7 @@ import '../core/friendly_error.dart';
 import '../core/relative_time.dart';
 import '../models/activity.dart';
 import '../providers/activity_providers.dart';
+import '../widgets/account_menu.dart';
 import '../widgets/app_snack.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/section_widgets.dart';
@@ -14,43 +15,44 @@ import '../widgets/skeleton.dart';
 import 'activity_detail_screen.dart';
 import 'activity_form_screen.dart';
 
+/// Dialog pengesahan lalu tetapkan [a] sebagai aktiviti semasa.
+Future<void> setCurrentActivity(
+    BuildContext context, WidgetRef ref, Activity a) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.swap_horiz),
+      title: const Text('Jadikan aktiviti semasa?'),
+      content: Text(
+          '"${a.name}" akan menjadi aktiviti semasa. Rekod bantuan baharu akan dikaitkan dengannya.'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Jadikan semasa'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final done = await ref
+      .read(activityActionControllerProvider.notifier)
+      .setCurrent(a.id);
+  if (!context.mounted) return;
+  if (done) {
+    AppSnack.success(context, '"${a.name}" kini aktiviti semasa');
+  } else {
+    final err = ref.read(activityActionControllerProvider).error;
+    AppSnack.error(context, friendlyError(err));
+  }
+}
+
 /// Urus aktiviti (admin sahaja).
 class ActivitiesScreen extends ConsumerWidget {
   const ActivitiesScreen({super.key});
-
-  Future<void> _setCurrent(
-      BuildContext context, WidgetRef ref, Activity a) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        icon: const Icon(Icons.swap_horiz),
-        title: const Text('Jadikan aktiviti semasa?'),
-        content: Text(
-            '"${a.name}" akan menjadi aktiviti semasa. Rekod bantuan baharu akan dikaitkan dengannya.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Jadikan semasa'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !context.mounted) return;
-    final done = await ref
-        .read(activityActionControllerProvider.notifier)
-        .setCurrent(a.id);
-    if (!context.mounted) return;
-    if (done) {
-      AppSnack.success(context, '"${a.name}" kini aktiviti semasa');
-    } else {
-      final err = ref.read(activityActionControllerProvider).error;
-      AppSnack.error(context, friendlyError(err));
-    }
-  }
 
   void _openForm(BuildContext context, [Activity? a]) {
     Navigator.of(context).push(MaterialPageRoute<void>(
@@ -64,7 +66,10 @@ class ActivitiesScreen extends ConsumerWidget {
     final busy = ref.watch(activityActionControllerProvider).isLoading;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Aktiviti')),
+      appBar: AppBar(
+        title: const Text('Aktiviti'),
+        actions: const [AccountMenu()],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: busy ? null : () => _openForm(context),
         icon: const Icon(Icons.add),
@@ -108,7 +113,7 @@ class ActivitiesScreen extends ConsumerWidget {
                           builder: (_) =>
                               ActivityDetailScreen(activity: list[i]))),
                   onEdit: () => _openForm(context, list[i]),
-                  onSetCurrent: () => _setCurrent(context, ref, list[i]),
+                  onSetCurrent: () => setCurrentActivity(context, ref, list[i]),
                 ),
               ),
             );

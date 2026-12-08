@@ -7,5 +7,6 @@ class AppConstants {
   static const tableActivities = 'activities';
   static const tableAidRecords = 'aid_records';
   static const tableAidPackages = 'aid_packages';
+  static const tableAidItems = 'aid_items';
   static const tableAidPackageItems = 'aid_package_items';
 }

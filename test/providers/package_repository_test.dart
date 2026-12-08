@@ -17,17 +17,27 @@ Map<String, dynamic> pkgRow({Object id = 3, String name = 'Pakej A'}) => {
         {
           'id': 12,
           'package_id': id,
-          'item_name': 'minyak masak',
+          'item_id': 22,
+          'aid_items': {
+            'id': 22,
+            'name': 'minyak masak',
+            'unit': 'liter',
+            'archived_at': null
+          },
           'quantity': '1.00',
-          'unit': 'liter',
           'sort_order': 1
         },
         {
           'id': 11,
           'package_id': id,
-          'item_name': 'beras',
+          'item_id': 21,
+          'aid_items': {
+            'id': 21,
+            'name': 'beras',
+            'unit': 'kg',
+            'archived_at': null
+          },
           'quantity': '10.00',
-          'unit': 'kg',
           'sort_order': 0
         },
       ],
@@ -70,7 +80,8 @@ void main() {
       final s = fake.sent.single;
       expect(s.method, 'GET');
       expect(s.url.path, '/rest/v1/aid_packages');
-      expect(s.url.queryParameters['select'], contains('aid_package_items'));
+      expect(s.url.queryParameters['select'],
+          contains('aid_package_items(*,aid_items(*))'));
       expect(s.url.queryParameters['activity_id'], 'eq.2');
       expect(list.single.name, 'Pakej A');
       expect(
@@ -108,14 +119,14 @@ void main() {
     test('addItem: POST payload item', () async {
       final repo =
           pkgRepo((_) => jsonResp(pkgRow()['aid_package_items'][0], 201));
-      await repo.addItem('3',
-          const AidPackageItem(itemName: 'beras', quantity: 10, unit: 'kg'));
+      await repo.addItem('3', const AidPackageItem(itemId: '21', quantity: 10));
       final s = fake.sent.single;
       expect(s.url.path, '/rest/v1/aid_package_items');
       expect(s.json['package_id'], 3);
-      expect(s.json['item_name'], 'beras');
+      expect(s.json['item_id'], 21);
       expect(s.json['quantity'], 10.0);
-      expect(s.json['unit'], 'kg');
+      expect(s.json.containsKey('item_name'), isFalse);
+      expect(s.json.containsKey('unit'), isFalse);
     });
 
     test('copyFrom: rpc copy_activity_packages dengan p_from/p_to', () async {
@@ -130,14 +141,25 @@ void main() {
 
     test('stockSummary dan packageCounts: rpc dan hurai', () async {
       var repo = pkgRepo((_) => jsonResp([
-            {'item_name': 'beras', 'unit': 'kg', 'total_quantity': '30.00'},
-            {'item_name': 'tin sardin', 'unit': 'tin', 'total_quantity': 6},
+            {
+              'item_id': 21,
+              'item_name': 'beras',
+              'unit': 'kg',
+              'total_quantity': '30.00'
+            },
+            {
+              'item_id': 25,
+              'item_name': 'tin sardin',
+              'unit': 'tin',
+              'total_quantity': 6
+            },
           ]));
       final stock = await repo.stockSummary('2');
       expect(fake.sent.single.url.path, '/rest/v1/rpc/activity_stock_summary');
       expect(fake.sent.single.json, {'p_activity_id': 2});
       expect(stock.first.total, 30.0);
       expect(stock.last.itemName, 'tin sardin');
+      expect(stock.last.itemId, '25');
 
       repo = pkgRepo((_) => jsonResp([
             {'package_id': 3, 'name': 'Pakej A', 'total': 5},
@@ -147,6 +169,114 @@ void main() {
       expect(fake.sent.single.url.path, '/rest/v1/rpc/activity_package_counts');
       expect(counts.map((c) => c.total), [5, 0]);
       expect(counts.first.packageId, '3');
+    });
+  });
+
+  group('AidItemRepository', () {
+    AidItemRepository itemRepo(http.Response Function(Sent) r) {
+      fake = FakeSupabase(r);
+      return AidItemRepository(fake.client);
+    }
+
+    const itemRow = {
+      'id': 21,
+      'name': 'beras',
+      'unit': 'kg',
+      'archived_at': null
+    };
+    Map<String, dynamic> err(String code, [String msg = 'x']) =>
+        {'code': code, 'message': msg, 'details': null, 'hint': null};
+
+    test('all: senarai termasuk arkib, tiada tapis archived_at', () async {
+      final repo = itemRepo((_) => jsonResp([
+            itemRow,
+            {
+              ...itemRow,
+              'id': 22,
+              'name': 'gula',
+              'archived_at': '2026-12-08T00:00:00Z'
+            },
+          ]));
+      final list = await repo.all();
+      final s = fake.sent.single;
+      expect(s.url.path, '/rest/v1/aid_items');
+      expect(s.url.queryParameters.containsKey('archived_at'), isFalse);
+      expect(list.map((i) => i.isArchived), [false, true]);
+    });
+
+    test('create dan update: payload', () async {
+      var repo = itemRepo((_) => jsonResp(itemRow, 201));
+      await repo.create(name: ' beras ', unit: 'kg');
+      expect(fake.sent.single.method, 'POST');
+      expect(fake.sent.single.json, {'name': 'beras', 'unit': 'kg'});
+
+      repo = itemRepo((_) => jsonResp(itemRow));
+      await repo.update(id: '21', name: 'beras wangi', unit: 'kg');
+      expect(fake.sent.single.method, 'PATCH');
+      expect(fake.sent.single.url.queryParameters['id'], 'eq.21');
+      expect(fake.sent.single.json, {'name': 'beras wangi', 'unit': 'kg'});
+    });
+
+    test('archive hantar archived_at; unarchive hantar null', () async {
+      var repo = itemRepo((_) => jsonResp(itemRow));
+      await repo.archive('21');
+      expect(fake.sent.single.json['archived_at'], isA<String>());
+      repo = itemRepo((_) => jsonResp(itemRow));
+      await repo.unarchive('21');
+      expect(fake.sent.single.json, {'archived_at': null});
+    });
+
+    test('delete item dipakai (23503) -> mesej arkibkan sahaja', () async {
+      final repo = itemRepo((_) => jsonResp(err('23503'), 409));
+      await expectLater(
+        repo.delete('21'),
+        throwsA(predicate((e) => e
+            .toString()
+            .contains('Item ini sedang dipakai; arkibkan sahaja.'))),
+      );
+    });
+
+    test('nama sama (23505) dan unit dikunci (23514)', () async {
+      var repo = itemRepo((_) => jsonResp(err('23505'), 409));
+      await expectLater(repo.create(name: 'beras', unit: 'kg'),
+          throwsA(predicate((e) => e.toString().contains('sudah wujud'))));
+      repo = itemRepo((_) => jsonResp(
+          err('23514', 'Unit item yang sudah dipakai tidak boleh ditukar.'),
+          400));
+      await expectLater(
+          repo.update(id: '21', name: 'beras', unit: 'g'),
+          throwsA(
+              predicate((e) => e.toString().contains('tidak boleh ditukar'))));
+    });
+
+    test('tambah item arkib ke pakej (23514) -> mesej arkib', () async {
+      final repo = pkgRepo((_) => jsonResp(
+          err('23514',
+              'Item ini sudah diarkib dan tidak boleh ditambah ke pakej.'),
+          400));
+      await expectLater(
+          repo.addItem('3', const AidPackageItem(itemId: '21', quantity: 1)),
+          throwsA(predicate((e) => e.toString().contains('diarkib'))));
+    });
+  });
+
+  group('AidRepository sumbangan terkini', () {
+    test('recentForActivity: had 20, terbaru dulu, nama penerima', () async {
+      final repo = aidRepo((_) => jsonResp([
+            {
+              ...aidRow(9),
+              'recipients': {'name': 'Ali'}
+            },
+            {...aidRow(8), 'recipients': null},
+          ]));
+      final list = await repo.recentForActivity('2');
+      final q = fake.sent.single.url.queryParameters;
+      expect(fake.sent.single.url.path, '/rest/v1/aid_records');
+      expect(q['select'], contains('recipients(name)'));
+      expect(q['activity_id'], 'eq.2');
+      expect(q['limit'], '20');
+      expect(q['order'], 'given_at.desc.nullslast,id.desc.nullslast');
+      expect(list.map((c) => c.recipientName), ['Ali', '']);
     });
   });
 
@@ -166,13 +296,37 @@ void main() {
             {
               ...aidRow(9),
               'aid_record_packages': [
-                {'package_id': 3, 'quantity': 2, 'aid_packages': pkgRow()},
+                {
+                  'package_id': 3,
+                  'quantity': 2,
+                  // Pakej semasa sudah berubah; sejarah mesti ikut snapshot.
+                  'aid_packages': {
+                    'id': 3,
+                    'activity_id': 2,
+                    'name': 'Pakej A'
+                  },
+                  'aid_record_package_items': [
+                    {
+                      'item_id': 22,
+                      'item_name': 'minyak masak',
+                      'unit': 'liter',
+                      'quantity': '1.00'
+                    },
+                    {
+                      'item_id': 21,
+                      'item_name': 'beras',
+                      'unit': 'kg',
+                      'quantity': '10.00'
+                    },
+                  ],
+                },
               ],
             }
           ]));
       final list = await repo.forRecipient('7');
-      expect(fake.sent.single.url.queryParameters['select'],
-          contains('aid_record_packages'));
+      final sel = fake.sent.single.url.queryParameters['select']!;
+      expect(sel, contains('aid_record_package_items'));
+      expect(sel, isNot(contains('aid_package_items')));
       expect(list.single.packages.single.describe(),
           'Pakej A x2: beras 10 kg, minyak masak 1 liter');
     });
@@ -230,7 +384,16 @@ void main() {
     });
   });
 
-  test('formatQty dan kAidTypes', () {
+  test('formatQty, kAidTypes dan AidItem', () {
+    expect(const AidItem(id: '1', name: 'a', unit: 'kg').isArchived, isFalse);
+    expect(
+        AidItem.fromMap({
+          'id': 1,
+          'name': 'a',
+          'unit': 'kg',
+          'archived_at': '2026-12-08T00:00:00Z'
+        }).isArchived,
+        isTrue);
     expect(formatQty(10), '10');
     expect(formatQty(0.5), '0.5');
     expect(formatQty(1.25), '1.25');

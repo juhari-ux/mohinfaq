@@ -7,7 +7,8 @@ import '../models/aid_package.dart';
 import '../models/aid_record.dart';
 import '../models/db_id.dart';
 import 'auth_providers.dart';
-import 'package_providers.dart' show packageCountsProvider, stockSummaryProvider;
+import 'package_providers.dart'
+    show packageCountsProvider, stockSummaryProvider;
 import 'recipient_providers.dart' show supabaseClientProvider;
 
 const String kAidDuplicateMessage =
@@ -31,8 +32,17 @@ DataException _aidError(PostgrestException e) {
 }
 
 /// Rekod bantuan bersama pakej (dan isinya) yang diberi.
+/// Isi pakej dibaca dari snapshot (aid_record_package_items), bukan isi semasa.
 const String kAidRecordSelect =
-    '*, aid_record_packages(package_id, quantity, aid_packages(*, aid_package_items(*)))';
+    '*, aid_record_packages(package_id, quantity, aid_packages(id, activity_id, name), aid_record_package_items(item_id, item_name, unit, quantity))';
+
+/// Satu sumbangan dalam senarai terkini sesebuah aktiviti.
+class ActivityContribution {
+  final AidRecord record;
+  final String recipientName;
+  const ActivityContribution(
+      {required this.record, required this.recipientName});
+}
 
 /// Rekod bantuan hanya boleh dibaca/ditulis oleh editor/admin (RLS).
 class AidRepository {
@@ -51,6 +61,29 @@ class AidRepository {
       if (e is! Map<String, dynamic>) continue;
       final item = AidRecord.tryFromMap(e);
       if (item != null) list.add(item);
+    }
+    return list;
+  }
+
+  /// Sumbangan terkini dalam aktiviti (terbaru dulu, had [limit]).
+  Future<List<ActivityContribution>> recentForActivity(String activityId,
+      {int limit = 20}) async {
+    final res = await _client
+        .from(AppConstants.tableAidRecords)
+        .select('*, recipients(name)')
+        .eq('activity_id', dbId(activityId))
+        .order('given_at', ascending: false)
+        .order('id', ascending: false)
+        .limit(limit);
+    final list = <ActivityContribution>[];
+    for (final e in (res as List)) {
+      if (e is! Map<String, dynamic>) continue;
+      final rec = AidRecord.tryFromMap(e);
+      if (rec == null) continue;
+      final r = e['recipients'];
+      list.add(ActivityContribution(
+          record: rec,
+          recipientName: r is Map ? (r['name'] ?? '').toString() : ''));
     }
     return list;
   }
@@ -177,6 +210,13 @@ final aidHistoryProvider =
   return ref.watch(aidRepositoryProvider).forRecipient(recipientId);
 });
 
+/// 20 sumbangan terkini dalam aktiviti (id aktiviti), dengan nama penerima.
+final activityRecentAidProvider =
+    FutureProvider.family<List<ActivityContribution>, String>(
+        (ref, activityId) {
+  return ref.watch(aidRepositoryProvider).recentForActivity(activityId);
+});
+
 /// Id penerima yang sudah dapat bantuan dalam aktiviti (id aktiviti).
 final aidRecipientIdsProvider =
     FutureProvider.family<Set<String>, String>((ref, activityId) {
@@ -198,6 +238,7 @@ class AidActionController extends StateNotifier<AsyncValue<void>> {
     _ref.invalidate(aidHistoryProvider);
     _ref.invalidate(aidRecipientIdsProvider);
     _ref.invalidate(aidCountsProvider);
+    _ref.invalidate(activityRecentAidProvider);
     // Ringkasan stok aktiviti bergantung pada pakej yang diberi.
     _ref.invalidate(stockSummaryProvider);
     _ref.invalidate(packageCountsProvider);

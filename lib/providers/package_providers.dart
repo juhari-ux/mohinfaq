@@ -18,11 +18,30 @@ DataException _packageError(PostgrestException e) {
       return const DataException(
           'Pakej ini sudah digunakan dalam rekod bantuan dan tidak boleh dipadam.');
     case '23514':
-      return const DataException('Nilai pakej tidak sah. Semak semula.');
+      return DataException(e.message.contains('diarkib')
+          ? 'Item ini sudah diarkib dan tidak boleh ditambah ke pakej.'
+          : 'Nilai pakej tidak sah. Semak semula.');
     case '22023':
       return const DataException('Aktiviti sumber dan sasaran sama.');
     default:
       return const DataException('Operasi pakej gagal. Sila cuba lagi.');
+  }
+}
+
+DataException _itemError(PostgrestException e) {
+  switch (e.code) {
+    case '23505':
+      return const DataException('Item dengan nama ini sudah wujud.');
+    case '42501':
+      return const DataException('Hanya admin boleh mengurus katalog item.');
+    case '23503':
+      return const DataException('Item ini sedang dipakai; arkibkan sahaja.');
+    case '23514':
+      return DataException(e.message.contains('Unit')
+          ? 'Unit item yang sudah dipakai tidak boleh ditukar.'
+          : 'Nilai item tidak sah. Semak semula.');
+    default:
+      return const DataException('Operasi item gagal. Sila cuba lagi.');
   }
 }
 
@@ -34,7 +53,7 @@ class PackageRepository {
   Future<List<AidPackage>> forActivity(String activityId) async {
     final res = await _client
         .from(AppConstants.tableAidPackages)
-        .select('*, aid_package_items(*)')
+        .select('*, aid_package_items(*, aid_items(*))')
         .eq('activity_id', dbId(activityId))
         .order('sort_order', ascending: true)
         .order('id', ascending: true);
@@ -59,7 +78,7 @@ class PackageRepository {
             'notes':
                 (notes == null || notes.trim().isEmpty) ? null : notes.trim(),
           })
-          .select('*, aid_package_items(*)')
+          .select('*, aid_package_items(*, aid_items(*))')
           .single();
       return AidPackage.fromMap(res);
     } on PostgrestException catch (e) {
@@ -78,7 +97,7 @@ class PackageRepository {
                 (notes == null || notes.trim().isEmpty) ? null : notes.trim(),
           })
           .eq('id', dbId(id))
-          .select('*, aid_package_items(*)')
+          .select('*, aid_package_items(*, aid_items(*))')
           .single();
       return AidPackage.fromMap(res);
     } on PostgrestException catch (e) {
@@ -107,7 +126,7 @@ class PackageRepository {
       final res = await _client
           .from(AppConstants.tableAidPackageItems)
           .insert(item.toInsertMap(packageId))
-          .select('*')
+          .select('*, aid_items(*)')
           .single();
       return AidPackageItem.fromMap(res);
     } on PostgrestException catch (e) {
@@ -121,7 +140,7 @@ class PackageRepository {
           .from(AppConstants.tableAidPackageItems)
           .update(item.toUpdateMap())
           .eq('id', dbId(item.id))
-          .select('*')
+          .select('*, aid_items(*)')
           .single();
       return AidPackageItem.fromMap(res);
     } on PostgrestException catch (e) {
@@ -182,6 +201,134 @@ class PackageRepository {
     }
   }
 }
+
+/// Katalog item induk (aid_items).
+class AidItemRepository {
+  AidItemRepository(this._client);
+  final SupabaseClient _client;
+
+  /// Semua item (termasuk arkib), ikut nama.
+  Future<List<AidItem>> all() async {
+    final res = await _client
+        .from(AppConstants.tableAidItems)
+        .select('*')
+        .order('name', ascending: true)
+        .order('id', ascending: true);
+    final list = <AidItem>[];
+    for (final e in (res as List)) {
+      if (e is! Map<String, dynamic>) continue;
+      final item = AidItem.tryFromMap(e);
+      if (item != null) list.add(item);
+    }
+    return list;
+  }
+
+  Future<AidItem> create({required String name, required String unit}) async {
+    try {
+      final res = await _client
+          .from(AppConstants.tableAidItems)
+          .insert(AidItem(name: name, unit: unit).toInsertMap())
+          .select('*')
+          .single();
+      return AidItem.fromMap(res);
+    } on PostgrestException catch (e) {
+      throw _itemError(e);
+    }
+  }
+
+  Future<AidItem> _patch(String id, Map<String, dynamic> values) async {
+    try {
+      final res = await _client
+          .from(AppConstants.tableAidItems)
+          .update(values)
+          .eq('id', dbId(id))
+          .select('*')
+          .single();
+      return AidItem.fromMap(res);
+    } on PostgrestException catch (e) {
+      throw _itemError(e);
+    }
+  }
+
+  Future<AidItem> update(
+          {required String id, required String name, required String unit}) =>
+      _patch(id, {'name': name.trim(), 'unit': unit.trim()});
+
+  Future<AidItem> archive(String id) =>
+      _patch(id, {'archived_at': DateTime.now().toUtc().toIso8601String()});
+
+  Future<AidItem> unarchive(String id) => _patch(id, {'archived_at': null});
+
+  /// Padam item yang belum dipakai; item yang dipakai gagal (23503).
+  Future<void> delete(String id) async {
+    try {
+      final res = await _client
+          .from(AppConstants.tableAidItems)
+          .delete()
+          .eq('id', dbId(id))
+          .select('id');
+      if ((res as List).isEmpty) {
+        throw const DataException(
+            'Tiada item dipadam (tiada kebenaran atau item tidak wujud).');
+      }
+    } on PostgrestException catch (e) {
+      throw _itemError(e);
+    }
+  }
+}
+
+final aidItemRepositoryProvider = Provider<AidItemRepository>((ref) {
+  return AidItemRepository(ref.watch(supabaseClientProvider));
+});
+
+/// Semua item katalog termasuk yang diarkib (tapis `isArchived` di skrin).
+final aidItemsProvider = FutureProvider<List<AidItem>>((ref) {
+  return ref.watch(aidItemRepositoryProvider).all();
+});
+
+/// Operasi katalog oleh admin; membatalkan cache item, pakej dan ringkasan.
+class AidItemActionController extends StateNotifier<AsyncValue<void>> {
+  AidItemActionController(this._ref) : super(const AsyncData(null));
+  final Ref _ref;
+
+  Future<T?> _run<T>(Future<T> Function(AidItemRepository r) op) async {
+    state = const AsyncLoading();
+    try {
+      final r = await op(_ref.read(aidItemRepositoryProvider));
+      _ref.invalidate(aidItemsProvider);
+      _ref.invalidate(packagesProvider);
+      _ref.invalidate(stockSummaryProvider);
+      state = const AsyncData(null);
+      return r;
+    } catch (e, st) {
+      state = AsyncError(e, st);
+      return null;
+    }
+  }
+
+  Future<AidItem?> create({required String name, required String unit}) =>
+      _run((r) => r.create(name: name, unit: unit));
+
+  Future<AidItem?> update(
+          {required String id, required String name, required String unit}) =>
+      _run((r) => r.update(id: id, name: name, unit: unit));
+
+  Future<AidItem?> archive(String id) => _run((r) => r.archive(id));
+
+  Future<AidItem?> unarchive(String id) => _run((r) => r.unarchive(id));
+
+  Future<bool> delete(String id) async =>
+      await _run<bool>((r) async {
+        await r.delete(id);
+        return true;
+      }) ??
+      false;
+}
+
+final aidItemActionControllerProvider =
+    StateNotifierProvider<AidItemActionController, AsyncValue<void>>((ref) {
+  return AidItemActionController(ref);
+});
 
 final packageRepositoryProvider = Provider<PackageRepository>((ref) {
   return PackageRepository(ref.watch(supabaseClientProvider));

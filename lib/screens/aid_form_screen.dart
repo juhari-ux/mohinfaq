@@ -209,7 +209,7 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
     if (result != null) {
       _saved = true;
       AppSnack.success(
-          context, _isEdit ? 'Bantuan dikemas kini' : 'Bantuan direkodkan');
+          context, _isEdit ? 'Bantuan dikemas kini' : 'Sumbangan direkod');
       Navigator.pop(context);
     } else {
       final err = ref.read(aidActionControllerProvider).error;
