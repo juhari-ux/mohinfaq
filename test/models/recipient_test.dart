@@ -130,7 +130,7 @@ void main() {
     });
 
     test('label BM sepadan dengan nilai yang dibenarkan DB', () {
-      expect(kAidTypes.keys, ['tunai', 'barang', 'makanan', 'lain']);
+      expect(kAidTypes.keys, ['tunai', 'barang', 'makanan', 'pakej', 'lain']);
       expect(kHousingTypes.keys, ['sendiri', 'sewa', 'kampung', 'lain']);
       expect(kAidTags.keys,
           ['oku', 'warga_emas', 'ibu_tunggal', 'yatim', 'pesakit']);

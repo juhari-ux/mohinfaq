@@ -6,4 +6,6 @@ class AppConstants {
   static const tableRecipients = 'recipients';
   static const tableActivities = 'activities';
   static const tableAidRecords = 'aid_records';
+  static const tableAidPackages = 'aid_packages';
+  static const tableAidPackageItems = 'aid_package_items';
 }

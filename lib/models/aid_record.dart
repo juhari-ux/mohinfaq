@@ -1,3 +1,4 @@
+import 'aid_package.dart';
 import 'db_id.dart';
 
 /// Label BM untuk nilai yang dibenarkan pangkalan data.
@@ -5,6 +6,7 @@ const Map<String, String> kAidTypes = {
   'tunai': 'Tunai',
   'barang': 'Barang',
   'makanan': 'Makanan',
+  'pakej': 'Pakej',
   'lain': 'Lain-lain',
 };
 
@@ -38,6 +40,9 @@ class AidRecord {
   final String? notes;
   final DateTime? givenAt;
 
+  /// Pakej yang diberi (jenis 'pakej'); disimpan melalui RPC set_aid_packages.
+  final List<AidRecordPackage> packages;
+
   const AidRecord({
     this.id = '',
     required this.activityId,
@@ -50,6 +55,7 @@ class AidRecord {
     this.tags = const [],
     this.notes,
     this.givenAt,
+    this.packages = const [],
   });
 
   factory AidRecord.fromMap(Map<String, dynamic> map) {
@@ -74,6 +80,11 @@ class AidRecord {
           : const <String>[],
       notes: map['notes']?.toString(),
       givenAt: parseDateTime(map['given_at']),
+      packages: [
+        if (map['aid_record_packages'] is List)
+          for (final e in map['aid_record_packages'] as List)
+            if (e is Map<String, dynamic>) AidRecordPackage.fromMap(e),
+      ],
     );
   }
 
@@ -118,6 +129,7 @@ class AidRecord {
     List<String>? tags,
     Object? notes = _unset,
     Object? givenAt = _unset,
+    List<AidRecordPackage>? packages,
   }) {
     return AidRecord(
       id: id ?? this.id,
@@ -136,6 +148,7 @@ class AidRecord {
       tags: tags ?? this.tags,
       notes: identical(notes, _unset) ? this.notes : notes as String?,
       givenAt: identical(givenAt, _unset) ? this.givenAt : givenAt as DateTime?,
+      packages: packages ?? this.packages,
     );
   }
 }

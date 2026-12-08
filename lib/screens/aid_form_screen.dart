@@ -6,10 +6,12 @@ import '../core/app_spacing.dart';
 import '../core/friendly_error.dart';
 import '../core/relative_time.dart';
 import '../models/activity.dart';
+import '../models/aid_package.dart';
 import '../models/aid_record.dart';
 import '../models/recipient.dart';
 import '../providers/activity_providers.dart';
 import '../providers/aid_providers.dart';
+import '../providers/package_providers.dart';
 import '../widgets/app_snack.dart';
 import '../widgets/section_widgets.dart';
 
@@ -37,6 +39,8 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
   String? _aidType;
   String? _housing;
   late Set<String> _tags;
+  late Map<String, int> _pkgQty;
+  bool _pkgError = false;
   late DateTime _givenAt;
   bool _saved = false;
 
@@ -59,6 +63,10 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
     _aidType = r?.aidType ?? (_isEdit ? null : 'tunai');
     _housing = r?.housing;
     _tags = {...?r?.tags};
+    _pkgQty = {
+      for (final p in r?.packages ?? const <AidRecordPackage>[])
+        p.packageId: p.quantity
+    };
     _givenAt = r?.givenAt?.toLocal() ?? DateTime.now();
   }
 
@@ -82,6 +90,7 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
           _incomeCtrl.text.trim().isNotEmpty ||
           _notesCtrl.text.trim().isNotEmpty ||
           _tags.isNotEmpty ||
+          _pkgQty.values.any((q) => q > 0) ||
           _housing != null ||
           _aidType != 'tunai';
     }
@@ -92,7 +101,18 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
         _aidType != r.aidType ||
         _housing != r.housing ||
         _tags.length != r.tags.length ||
-        !_tags.containsAll(r.tags);
+        !_tags.containsAll(r.tags) ||
+        !_samePackages(r.packages);
+  }
+
+  bool _samePackages(List<AidRecordPackage> original) {
+    final now = {
+      for (final e in _pkgQty.entries)
+        if (e.value > 0) e.key: e.value,
+    };
+    final before = {for (final p in original) p.packageId: p.quantity};
+    if (now.length != before.length) return false;
+    return now.entries.every((e) => before[e.key] == e.value);
   }
 
   Future<bool> _confirmDiscard() async {
@@ -152,6 +172,18 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
     final activityId = widget.record?.activityId ?? activity?.id;
     if (activityId == null) return;
 
+    final selected = [
+      if (_aidType == 'pakej')
+        for (final e in _pkgQty.entries)
+          if (e.value > 0)
+            AidRecordPackage(packageId: e.key, quantity: e.value),
+    ];
+    if (_aidType == 'pakej' && selected.isEmpty) {
+      setState(() => _pkgError = true);
+      AppSnack.error(context, 'Pilih sekurang-kurangnya satu pakej.');
+      return;
+    }
+
     final base = widget.record;
     final record = AidRecord(
       id: base?.id ?? '',
@@ -165,10 +197,14 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
       tags: _tags.toList(),
       notes: _notesCtrl.text,
       givenAt: _givenAt,
+      packages: selected,
     );
 
     final c = ref.read(aidActionControllerProvider.notifier);
-    final result = _isEdit ? await c.update(record) : await c.insert(record);
+    final result = _isEdit
+        ? await c.update(record,
+            replacePackages: widget.record!.packages.isNotEmpty)
+        : await c.insert(record);
     if (!mounted) return;
     if (result != null) {
       _saved = true;
@@ -215,7 +251,14 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
       }
     }
 
-    final canSave = !busy && blocker == null && shown != null;
+    final pkgActivityId = shown?.id;
+    final pkgAsync = (_aidType == 'pakej' && pkgActivityId != null)
+        ? ref.watch(packagesProvider(pkgActivityId))
+        : null;
+    final noPackages =
+        _aidType == 'pakej' && (pkgAsync?.valueOrNull?.isEmpty ?? false);
+
+    final canSave = !busy && blocker == null && shown != null && !noPackages;
 
     return PopScope(
       canPop: _saved || !_dirty,
@@ -285,8 +328,29 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
                                 DropdownMenuItem(
                                     value: e.key, child: Text(e.value)),
                             ],
-                            onChanged: (v) => setState(() => _aidType = v),
+                            onChanged: (v) => setState(() {
+                              _aidType = v;
+                              _pkgError = false;
+                            }),
                           ),
+                          if (_aidType == 'pakej') ...[
+                            const SizedBox(height: AppSpace.md),
+                            _PackagePicker(
+                              async: pkgAsync,
+                              quantities: _pkgQty,
+                              showError: _pkgError,
+                              onChanged: (id, q) => setState(() {
+                                _pkgQty[id] = q;
+                                _pkgError = false;
+                              }),
+                              onRetry: () {
+                                if (pkgActivityId != null) {
+                                  ref.invalidate(
+                                      packagesProvider(pkgActivityId));
+                                }
+                              },
+                            ),
+                          ],
                           const SizedBox(height: AppSpace.md),
                           TextFormField(
                             controller: _amountCtrl,
@@ -478,6 +542,117 @@ class _BlockerBanner extends StatelessWidget {
             TextButton(onPressed: onRetry, child: const Text('Cuba lagi')),
         ],
       ),
+    );
+  }
+}
+
+/// Senarai pakej aktiviti dengan pembilang 0-20 dan isi pakej.
+class _PackagePicker extends StatelessWidget {
+  const _PackagePicker({
+    required this.async,
+    required this.quantities,
+    required this.showError,
+    required this.onChanged,
+    required this.onRetry,
+  });
+  final AsyncValue<List<AidPackage>>? async;
+  final Map<String, int> quantities;
+  final bool showError;
+  final void Function(String id, int qty) onChanged;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final a = async;
+    if (a == null || a.isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (a.hasError) {
+      return _BlockerBanner(
+        message: 'Pakej tidak dapat dimuatkan. Semak sambungan internet.',
+        onRetry: onRetry,
+      );
+    }
+    final list = a.value ?? const <AidPackage>[];
+    if (list.isEmpty) {
+      return const _BlockerBanner(
+        message:
+            'Aktiviti ini belum ada pakej. Minta admin menetapkan pakej dahulu.',
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final p in list)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpace.sm),
+            child: AppCard(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.name,
+                            style: theme.textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w800)),
+                        if (p.items.isNotEmpty)
+                          Text(p.itemsSummary,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: AppSpace.sm),
+                  _Stepper(
+                    label: p.name,
+                    value: quantities[p.id] ?? 0,
+                    onChanged: (q) => onChanged(p.id, q),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (showError)
+          Text('Pilih sekurang-kurangnya satu pakej.',
+              style: TextStyle(color: theme.colorScheme.error)),
+      ],
+    );
+  }
+}
+
+class _Stepper extends StatelessWidget {
+  const _Stepper(
+      {required this.label, required this.value, required this.onChanged});
+  final String label;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Kurangkan $label',
+          onPressed: value > 0 ? () => onChanged(value - 1) : null,
+          icon: const Icon(Icons.remove_circle_outline),
+        ),
+        SizedBox(
+          width: 28,
+          child: Text('$value',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w800)),
+        ),
+        IconButton(
+          tooltip: 'Tambah $label',
+          onPressed:
+              value < kMaxPackageQuantity ? () => onChanged(value + 1) : null,
+          icon: const Icon(Icons.add_circle_outline),
+        ),
+      ],
     );
   }
 }

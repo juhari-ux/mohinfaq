@@ -11,6 +11,7 @@ import '../widgets/app_snack.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/section_widgets.dart';
 import '../widgets/skeleton.dart';
+import 'activity_detail_screen.dart';
 import 'activity_form_screen.dart';
 
 /// Urus aktiviti (admin sahaja).
@@ -102,6 +103,10 @@ class ActivitiesScreen extends ConsumerWidget {
                 itemBuilder: (_, i) => _ActivityCard(
                   activity: list[i],
                   busy: busy,
+                  onOpen: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                          builder: (_) =>
+                              ActivityDetailScreen(activity: list[i]))),
                   onEdit: () => _openForm(context, list[i]),
                   onSetCurrent: () => _setCurrent(context, ref, list[i]),
                 ),
@@ -118,9 +123,11 @@ class _ActivityCard extends StatelessWidget {
   const _ActivityCard({
     required this.activity,
     required this.busy,
+    required this.onOpen,
     required this.onEdit,
     required this.onSetCurrent,
   });
+  final VoidCallback onOpen;
   final Activity activity;
   final bool busy;
   final VoidCallback onEdit;
@@ -135,6 +142,7 @@ class _ActivityCard extends StatelessWidget {
         : 'Tarikh belum ditetapkan';
 
     return AppCard(
+      onTap: onOpen,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

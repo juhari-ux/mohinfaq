@@ -455,6 +455,12 @@ class _AidHistory extends ConsumerWidget {
                                       color:
                                           theme.colorScheme.onSurfaceVariant),
                                 ),
+                                if (r.packages.isNotEmpty) ...[
+                                  const SizedBox(height: AppSpace.xs),
+                                  for (final p in r.packages)
+                                    Text(p.describe(),
+                                        style: theme.textTheme.bodySmall),
+                                ],
                                 if (r.tags.isNotEmpty) ...[
                                   const SizedBox(height: AppSpace.xs),
                                   Wrap(

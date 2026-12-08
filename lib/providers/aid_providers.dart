@@ -3,9 +3,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/app_constants.dart';
 import '../core/data_exception.dart';
+import '../models/aid_package.dart';
 import '../models/aid_record.dart';
 import '../models/db_id.dart';
 import 'auth_providers.dart';
+import 'package_providers.dart' show packageCountsProvider, stockSummaryProvider;
 import 'recipient_providers.dart' show supabaseClientProvider;
 
 const String kAidDuplicateMessage =
@@ -17,11 +19,20 @@ DataException _aidError(PostgrestException e) {
       return const DataException(kAidDuplicateMessage);
     case '42501':
       return const DataException('Anda tiada kebenaran untuk tindakan ini.');
+    case '23514':
+      return const DataException(
+          'Pakej mesti dari aktiviti yang sama dengan rekod bantuan.');
+    case '23503':
+      return const DataException('Pakej yang dipilih tidak lagi wujud.');
     default:
       return const DataException(
           'Operasi rekod bantuan gagal. Sila cuba lagi.');
   }
 }
+
+/// Rekod bantuan bersama pakej (dan isinya) yang diberi.
+const String kAidRecordSelect =
+    '*, aid_record_packages(package_id, quantity, aid_packages(*, aid_package_items(*)))';
 
 /// Rekod bantuan hanya boleh dibaca/ditulis oleh editor/admin (RLS).
 class AidRepository {
@@ -31,7 +42,7 @@ class AidRepository {
   Future<List<AidRecord>> forRecipient(String recipientId) async {
     final res = await _client
         .from(AppConstants.tableAidRecords)
-        .select('*')
+        .select(kAidRecordSelect)
         .eq('recipient_id', dbId(recipientId))
         .order('given_at', ascending: false);
 
@@ -72,20 +83,54 @@ class AidRepository {
     return counts;
   }
 
+  /// Ganti set pakej bagi satu rekod melalui RPC `set_aid_packages`.
+  Future<void> setPackages(
+      String aidRecordId, List<AidRecordPackage> packages) async {
+    try {
+      await _client.rpc('set_aid_packages', params: {
+        'p_aid_record_id': dbId(aidRecordId),
+        'p_packages': [for (final p in packages) p.toRpcMap()],
+      });
+    } on PostgrestException catch (e) {
+      throw _aidError(e);
+    }
+  }
+
+  /// Simpan rekod. Jika jenis 'pakej', pakej disimpan selepas insert; kalau
+  /// langkah pakej gagal, rekod yang baru dicipta dibuang supaya tidak
+  /// tinggal rekod tanpa pakej.
   Future<AidRecord> insert(AidRecord record) async {
+    final AidRecord created;
     try {
       final res = await _client
           .from(AppConstants.tableAidRecords)
           .insert(record.toInsertMap())
           .select('*')
           .single();
-      return AidRecord.fromMap(res);
+      created = AidRecord.fromMap(res);
     } on PostgrestException catch (e) {
       throw _aidError(e);
     }
+    if (record.aidType != 'pakej') return created;
+    try {
+      await setPackages(created.id, record.packages);
+    } catch (_) {
+      try {
+        await _client
+            .from(AppConstants.tableAidRecords)
+            .delete()
+            .eq('id', dbId(created.id));
+      } catch (_) {}
+      rethrow;
+    }
+    return created.copyWith(packages: record.packages);
   }
 
-  Future<AidRecord> update(AidRecord record) async {
+  /// [replacePackages]: paksa panggil RPC walaupun jenis bukan 'pakej'
+  /// (untuk membuang pakej lama bila jenis ditukar).
+  Future<AidRecord> update(AidRecord record,
+      {bool replacePackages = false}) async {
+    final AidRecord updated;
     try {
       final res = await _client
           .from(AppConstants.tableAidRecords)
@@ -93,10 +138,15 @@ class AidRepository {
           .eq('id', dbId(record.id))
           .select('*')
           .single();
-      return AidRecord.fromMap(res);
+      updated = AidRecord.fromMap(res);
     } on PostgrestException catch (e) {
       throw _aidError(e);
     }
+    final isPackage = record.aidType == 'pakej';
+    if (isPackage || replacePackages) {
+      await setPackages(updated.id, isPackage ? record.packages : const []);
+    }
+    return updated.copyWith(packages: isPackage ? record.packages : const []);
   }
 
   Future<void> delete(String id) async {
@@ -148,6 +198,9 @@ class AidActionController extends StateNotifier<AsyncValue<void>> {
     _ref.invalidate(aidHistoryProvider);
     _ref.invalidate(aidRecipientIdsProvider);
     _ref.invalidate(aidCountsProvider);
+    // Ringkasan stok aktiviti bergantung pada pakej yang diberi.
+    _ref.invalidate(stockSummaryProvider);
+    _ref.invalidate(packageCountsProvider);
   }
 
   Future<AidRecord?> insert(AidRecord record) async {
@@ -163,10 +216,13 @@ class AidActionController extends StateNotifier<AsyncValue<void>> {
     }
   }
 
-  Future<AidRecord?> update(AidRecord record) async {
+  Future<AidRecord?> update(AidRecord record,
+      {bool replacePackages = false}) async {
     state = const AsyncLoading();
     try {
-      final r = await _ref.read(aidRepositoryProvider).update(record);
+      final r = await _ref
+          .read(aidRepositoryProvider)
+          .update(record, replacePackages: replacePackages);
       _invalidateAll();
       state = const AsyncData(null);
       return r;
