@@ -30,7 +30,7 @@ class EmptyState extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh),
-                label: const Text('Retry'),
+                label: const Text('Cuba lagi'),
               ),
             ],
           ],

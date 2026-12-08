@@ -23,9 +23,12 @@ class InfaqRepository {
         .select('*')
         .order('created_at', ascending: false);
 
-    final list = (res as List)
-        .map((e) => Infaq.fromMap(e as Map<String, dynamic>))
-        .toList();
+    final list = <Infaq>[];
+    for (final e in (res as List)) {
+      if (e is! Map<String, dynamic>) continue;
+      final item = Infaq.tryFromMap(e);
+      if (item != null) list.add(item);
+    }
     return list;
   }
 
@@ -37,14 +40,15 @@ class InfaqRepository {
     required double latitude,
     required double longitude,
   }) async {
-    final payload = {
-      'name': name,
-      'phone_number': phoneNumber,
-      'address': address,
-      'remark': remark,
-      'latitude': latitude,
-      'longitude': longitude,
-    };
+    final payload = Infaq(
+      id: '',
+      name: name,
+      phoneNumber: phoneNumber,
+      address: address,
+      remark: remark,
+      latitude: latitude,
+      longitude: longitude,
+    ).toInsertMap();
 
     final res = await _client
         .from(AppConstants.tableInfaqLocations)
@@ -67,10 +71,17 @@ class InfaqRepository {
   }
 
   Future<void> delete(String id) async {
-    await _client
+    final res = await _client
         .from(AppConstants.tableInfaqLocations)
         .delete()
-        .eq('id', id);
+        .eq('id', id)
+        .select('id');
+
+    if ((res as List).isEmpty) {
+      throw StateError(
+        'Tiada rekod dipadam (tiada kebenaran atau id tidak wujud).',
+      );
+    }
   }
 }
 

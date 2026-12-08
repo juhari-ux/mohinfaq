@@ -1,62 +1,254 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../core/app_router.dart';
+import '../core/app_spacing.dart';
+import '../core/app_theme.dart';
+import '../core/location_helper.dart';
 import '../models/infaq.dart';
 import '../providers/infaq_providers.dart';
-import '../widgets/app_loading.dart';
+import '../widgets/app_snack.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/mini_map.dart';
+import '../widgets/skeleton.dart';
 
-class MapScreen extends ConsumerWidget {
+class MapScreen extends ConsumerStatefulWidget {
   const MapScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends ConsumerState<MapScreen> {
+  final _controller = MapController();
+  LatLng? _me;
+  final ValueNotifier<MapCamera?> _camera = ValueNotifier(null);
+  bool _locating = false;
+
+  @override
+  void dispose() {
+    _camera.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _syncCamera() {
+    // Tangguh ke selepas frame supaya tidak mencetus rebuild semasa layout.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _camera.value = _controller.camera;
+    });
+  }
+
+  void _zoomInto(List<Infaq> members) {
+    final pts = members.map((e) => LatLng(e.latitude, e.longitude)).toList();
+    final bounds = LatLngBounds.fromPoints(pts);
+    final same = bounds.north == bounds.south && bounds.east == bounds.west;
+    if (same) {
+      _controller.move(
+          bounds.center, (_controller.camera.zoom + 2).clamp(1, 19));
+    } else {
+      _controller.fitCamera(CameraFit.bounds(
+        bounds: bounds,
+        padding: const EdgeInsets.all(64),
+        maxZoom: _clusterOffZoom,
+      ));
+    }
+  }
+
+  Future<void> _goToMe() async {
+    setState(() => _locating = true);
+    final res = await locateUser(ref.read(locationServiceProvider));
+    if (!mounted) return;
+    setState(() => _locating = false);
+    final pos = res.position;
+    if (pos == null) {
+      AppSnack.error(context, res.error ?? 'Gagal mendapatkan lokasi.');
+      if (res.needsSettings) await Geolocator.openAppSettings();
+      return;
+    }
+    final me = LatLng(pos.latitude, pos.longitude);
+    setState(() => _me = me);
+    _controller.move(me, 16);
+  }
+
+  void _showDetails(Infaq infaq) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => _PinSheet(
+        infaq: infaq,
+        onDetail: () {
+          Navigator.pop(ctx);
+          Navigator.pushNamed(context, AppRoutes.detail, arguments: infaq);
+        },
+      ),
+    );
+  }
+
+  Marker _pinMarker(Infaq infaq) => Marker(
+        point: LatLng(infaq.latitude, infaq.longitude),
+        width: 48,
+        height: 48,
+        alignment: Alignment.topCenter,
+        child: Semantics(
+          button: true,
+          label: 'Penanda ${infaq.name}',
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _showDetails(infaq),
+            child:
+                const Icon(Icons.location_pin, color: AppColors.navy, size: 32),
+          ),
+        ),
+      );
+
+  Marker _clusterMarker(MapCluster c) {
+    return Marker(
+      point: c.center,
+      width: 48,
+      height: 48,
+      child: Semantics(
+        button: true,
+        label: 'Kelompok ${c.members.length} lokasi. Ketik untuk zum masuk',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _zoomInto(c.members),
+          child: Container(
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.navy,
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.gold, width: 3),
+              boxShadow: const [
+                BoxShadow(color: Colors.black26, blurRadius: 4),
+              ],
+            ),
+            child: Text(
+              '${c.members.length}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final infaqAsync = ref.watch(infaqListProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Map View (OSM)')),
+      appBar: AppBar(title: const Text('Peta Lokasi Infaq')),
       body: infaqAsync.when(
-        loading: () => const AppLoading(label: 'Loading map data...'),
+        loading: () => const SkeletonList(count: 3),
         error: (e, _) => EmptyState(
-          title: 'Failed to load',
-          subtitle: e.toString(),
+          title: 'Gagal dimuatkan',
+          subtitle: 'Sila semak sambungan internet dan cuba lagi.',
+          onRetry: () => ref.invalidate(infaqListProvider),
         ),
         data: (items) {
           if (items.isEmpty) {
             return const EmptyState(
-              title: 'No markers',
-              subtitle: 'Add some infaq data first.',
+              title: 'Tiada penanda',
+              subtitle: 'Tambah data infaq dahulu.',
             );
           }
+          final points =
+              items.map((e) => LatLng(e.latitude, e.longitude)).toList();
+          final single = points.length == 1;
 
-          final first = items.first;
-
-          return FlutterMap(
-            options: MapOptions(
-              initialCenter: LatLng(first.latitude, first.longitude),
-              initialZoom: 13,
-            ),
+          return Stack(
             children: [
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.example.mohinfaq',
+              FlutterMap(
+                mapController: _controller,
+                options: MapOptions(
+                  initialCenter: points.first,
+                  initialZoom: 15,
+                  maxZoom: 19,
+                  onMapReady: _syncCamera,
+                  onPositionChanged: (_, __) => _syncCamera(),
+                  initialCameraFit: single
+                      ? null
+                      : CameraFit.bounds(
+                          bounds: LatLngBounds.fromPoints(points),
+                          padding: const EdgeInsets.all(48),
+                          maxZoom: 17,
+                        ),
+                ),
+                children: [
+                  TileLayer(
+                    urlTemplate: osmTileUrl,
+                    userAgentPackageName: appPackageName,
+                  ),
+                  ValueListenableBuilder<MapCamera?>(
+                    valueListenable: _camera,
+                    builder: (_, camera, __) {
+                      final clusters = camera == null
+                          ? [
+                              for (final e in items) MapCluster([e])
+                            ]
+                          : clusterInfaq(items, camera);
+                      return MarkerLayer(
+                        markers: [
+                          for (final c in clusters)
+                            if (c.members.length == 1)
+                              _pinMarker(c.members.first)
+                            else
+                              _clusterMarker(c),
+                          if (_me != null)
+                            Marker(
+                              point: _me!,
+                              width: 22,
+                              height: 22,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.blue,
+                                  shape: BoxShape.circle,
+                                  border:
+                                      Border.all(color: Colors.white, width: 3),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                  RichAttributionWidget(
+                    alignment: AttributionAlignment.bottomLeft,
+                    attributions: [
+                      TextSourceAttribution(
+                        '© OpenStreetMap contributors',
+                        onTap: () => launchUrl(
+                          Uri.parse('https://www.openstreetmap.org/copyright'),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-
-              /// ✅ Marker Layer with Label
-              MarkerLayer(
-                markers: items.map((infaq) {
-                  return Marker(
-                    width: 140,
-                    height: 70,
-                    point: LatLng(infaq.latitude, infaq.longitude),
-                    child: _MarkerWithLabel(
-                      infaq: infaq,
-                      onTap: () => _showDetails(context, infaq),
-                    ),
-                  );
-                }).toList(),
+              Positioned(
+                right: AppSpace.lg,
+                bottom: 56,
+                child: FloatingActionButton(
+                  heroTag: 'my-location',
+                  tooltip: 'Lokasi saya',
+                  onPressed: _locating ? null : _goToMe,
+                  child: _locating
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.my_location),
+                ),
               ),
             ],
           );
@@ -64,116 +256,134 @@ class MapScreen extends ConsumerWidget {
       ),
     );
   }
+}
 
-  void _showDetails(BuildContext context, Infaq infaq) {
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      builder: (_) => _InfaqBottomSheet(infaq: infaq),
-    );
+/// Zum paling tinggi di mana kelompok masih dibentuk; di atasnya semua pin
+/// dipaparkan sendiri.
+const _clusterOffZoom = 18.0;
+
+/// Kumpulan rekod yang berdekatan pada zum semasa.
+class MapCluster {
+  MapCluster(this.members);
+  final List<Infaq> members;
+
+  LatLng get center {
+    var lat = 0.0, lng = 0.0;
+    for (final m in members) {
+      lat += m.latitude;
+      lng += m.longitude;
+    }
+    return LatLng(lat / members.length, lng / members.length);
   }
 }
 
-class _MarkerWithLabel extends StatelessWidget {
-  const _MarkerWithLabel({
-    required this.infaq,
-    required this.onTap,
-  });
+/// Pengelompokan ikut jarak dalam ruang piksel pada zum kamera semasa.
+/// Mana-mana dua kumpulan yang pusatnya lebih rapat daripada [minDistance]
+/// digabungkan, jadi bulatan kelompok (48 px) dan pin tidak bertindih.
+List<MapCluster> clusterInfaq(List<Infaq> items, MapCamera camera,
+    {double minDistance = 72}) {
+  if (camera.zoom >= _clusterOffZoom) {
+    return [
+      for (final e in items) MapCluster([e])
+    ];
+  }
+  final groups = <_PixelGroup>[];
+  for (final e in items) {
+    final p = camera.projectAtZoom(LatLng(e.latitude, e.longitude));
+    final hit =
+        groups.where((g) => (g.center - p).distance < minDistance).firstOrNull;
+    if (hit == null) {
+      groups.add(_PixelGroup(p, e));
+    } else {
+      hit.add(p, e);
+    }
+  }
+  // Gabung semula sehingga stabil: pusat kumpulan beralih bila ahli ditambah,
+  // jadi dua kumpulan boleh menjadi terlalu rapat selepas pusingan pertama.
+  var merged = true;
+  while (merged) {
+    merged = false;
+    for (var i = 0; i < groups.length && !merged; i++) {
+      for (var j = i + 1; j < groups.length; j++) {
+        if ((groups[i].center - groups[j].center).distance < minDistance) {
+          groups[i].absorb(groups.removeAt(j));
+          merged = true;
+          break;
+        }
+      }
+    }
+  }
+  return [for (final g in groups) MapCluster(g.members)];
+}
 
-  final Infaq infaq;
-  final VoidCallback onTap;
+class _PixelGroup {
+  _PixelGroup(Offset p, Infaq e)
+      : _sum = p,
+        members = [e];
+  Offset _sum;
+  final List<Infaq> members;
 
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          /// 🏷 Label
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.2),
-                  blurRadius: 4,
-                )
-              ],
-            ),
-            child: Text(
-              infaq.name,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+  Offset get center => _sum / members.length.toDouble();
 
-          const SizedBox(height: 4),
+  void add(Offset p, Infaq e) {
+    _sum += p;
+    members.add(e);
+  }
 
-          /// 🔴 Red Pin
-          const Icon(
-            Icons.location_pin,
-            color: Colors.red,
-            size: 40,
-          ),
-        ],
-      ),
-    );
+  void absorb(_PixelGroup other) {
+    _sum += other._sum;
+    members.addAll(other.members);
   }
 }
 
-class _InfaqBottomSheet extends StatelessWidget {
-  const _InfaqBottomSheet({required this.infaq});
+class _PinSheet extends StatelessWidget {
+  const _PinSheet({required this.infaq, required this.onDetail});
   final Infaq infaq;
+  final VoidCallback onDetail;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            infaq.name,
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              const Icon(Icons.phone, size: 18),
-              const SizedBox(width: 8),
-              Text(infaq.phoneNumber),
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Padding(
+        padding:
+            const EdgeInsets.fromLTRB(AppSpace.lg, 0, AppSpace.lg, AppSpace.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(infaq.name,
+                style: theme.textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800)),
+            const SizedBox(height: AppSpace.sm),
+            if (infaq.phoneNumber.isNotEmpty)
+              Row(children: [
+                const Icon(Icons.phone_outlined, size: 18),
+                const SizedBox(width: AppSpace.sm),
+                Flexible(child: Text(infaq.phoneNumber)),
+              ]),
+            if (infaq.address.isNotEmpty) ...[
+              const SizedBox(height: AppSpace.xs),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Icon(Icons.home_outlined, size: 18),
+                const SizedBox(width: AppSpace.sm),
+                Expanded(
+                  child: Text(infaq.address,
+                      maxLines: 2, overflow: TextOverflow.ellipsis),
+                ),
+              ]),
             ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.home, size: 18),
-              const SizedBox(width: 8),
-              Expanded(child: Text(infaq.address)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              const Icon(Icons.location_on, size: 18),
-              const SizedBox(width: 8),
-              Text(
-                '(${infaq.latitude.toStringAsFixed(6)}, ${infaq.longitude.toStringAsFixed(6)})',
+            const SizedBox(height: AppSpace.lg),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: onDetail,
+                icon: const Icon(Icons.info_outline),
+                label: const Text('Butiran'),
               ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
