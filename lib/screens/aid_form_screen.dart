@@ -401,6 +401,8 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
                           const SizedBox(height: AppSpace.sm),
                           TextFormField(
                             controller: _notesCtrl,
+                            // Teks BM: jangan biar autocorrect iOS/Android menukar perkataan.
+                            autocorrect: false,
                             focusNode: _notesFocus,
                             keyboardType: TextInputType.multiline,
                             textInputAction: TextInputAction.newline,

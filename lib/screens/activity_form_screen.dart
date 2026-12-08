@@ -124,6 +124,8 @@ class _ActivityFormScreenState extends ConsumerState<ActivityFormScreen> {
                 children: [
                   TextFormField(
                     controller: _nameCtrl,
+                    // Teks BM: jangan biar autocorrect iOS/Android menukar perkataan.
+                    autocorrect: false,
                     autofocus: !_isEdit,
                     textCapitalization: TextCapitalization.sentences,
                     textInputAction: TextInputAction.next,
@@ -143,6 +145,8 @@ class _ActivityFormScreenState extends ConsumerState<ActivityFormScreen> {
                   const SizedBox(height: AppSpace.md),
                   TextFormField(
                     controller: _notesCtrl,
+                    // Teks BM: jangan biar autocorrect iOS/Android menukar perkataan.
+                    autocorrect: false,
                     keyboardType: TextInputType.multiline,
                     minLines: 2,
                     maxLines: 5,

@@ -104,6 +104,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             const SizedBox(height: 20),
             TextFormField(
               controller: _nameCtrl,
+              // Teks BM: jangan biar autocorrect iOS/Android menukar perkataan.
+              autocorrect: false,
               textInputAction: TextInputAction.next,
               textCapitalization: TextCapitalization.words,
               autofillHints: const [AutofillHints.name],

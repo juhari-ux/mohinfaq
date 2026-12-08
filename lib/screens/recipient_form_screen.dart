@@ -365,6 +365,8 @@ class _RecipientFormScreenState extends ConsumerState<RecipientFormScreen> {
                           const SizedBox(height: AppSpace.sm),
                           TextFormField(
                             controller: _nameCtrl,
+                            // Teks BM: jangan biar autocorrect iOS/Android menukar perkataan.
+                            autocorrect: false,
                             autofocus: !_isEdit,
                             textCapitalization: TextCapitalization.words,
                             textInputAction: TextInputAction.next,
@@ -404,6 +406,8 @@ class _RecipientFormScreenState extends ConsumerState<RecipientFormScreen> {
                           const SizedBox(height: AppSpace.sm),
                           TextFormField(
                             controller: _addressCtrl,
+                            // Teks BM: jangan biar autocorrect iOS/Android menukar perkataan.
+                            autocorrect: false,
                             focusNode: _addressFocus,
                             keyboardType: TextInputType.multiline,
                             textInputAction: TextInputAction.done,

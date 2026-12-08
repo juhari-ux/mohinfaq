@@ -167,6 +167,8 @@ class _ListScreenState extends ConsumerState<ListScreen> {
         const _CurrentActivityCard(),
         TextField(
           controller: _searchCtrl,
+          // Teks BM: jangan biar autocorrect iOS/Android menukar perkataan.
+          autocorrect: false,
           onChanged: (_) => setState(() {}),
           textInputAction: TextInputAction.search,
           decoration: InputDecoration(

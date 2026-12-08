@@ -65,6 +65,8 @@ class _RecipientSearchScreenState extends ConsumerState<RecipientSearchScreen> {
                   AppSpace.lg, AppSpace.sm, AppSpace.lg, AppSpace.sm),
               child: TextField(
                 controller: _ctrl,
+                // Teks BM: jangan biar autocorrect iOS/Android menukar perkataan.
+                autocorrect: false,
                 autofocus: true,
                 onChanged: (_) => setState(() {}),
                 textInputAction: TextInputAction.search,
