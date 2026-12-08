@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mocktail/mocktail.dart';
-import 'package:mohinfaq/models/infaq.dart';
-import 'package:mohinfaq/providers/infaq_providers.dart';
+import 'package:mohinfaq/models/recipient.dart';
+import 'package:mohinfaq/providers/recipient_providers.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class MockHttpClient extends Mock implements http.Client {}
@@ -23,14 +23,12 @@ Map<String, dynamic> dbRow({
   String id = 'id-1',
   dynamic lat = 3.5,
   dynamic lng = 103.4,
-  String? remark,
 }) =>
     {
       'id': id,
       'name': 'Ali',
       'phone_number': '0123456789',
       'address': 'Kuantan',
-      'remark': remark,
       'latitude': lat,
       'longitude': lng,
       'created_at': '2026-12-01T00:00:00Z',
@@ -45,7 +43,7 @@ http.Response jsonResp(Object body, [int status = 200]) => http.Response(
 
 void main() {
   late MockHttpClient mock;
-  late InfaqRepository repo;
+  late RecipientRepository repo;
   late List<Sent> sent;
 
   void stubAll(http.Response Function(Sent) respond) {
@@ -74,7 +72,7 @@ void main() {
       httpClient: mock,
       authOptions: const AuthClientOptions(autoRefreshToken: false),
     );
-    repo = InfaqRepository(client);
+    repo = RecipientRepository(client);
   });
 
   test(
@@ -90,7 +88,7 @@ void main() {
     final list = await repo.fetchAll();
 
     expect(sent.single.method, 'GET');
-    expect(sent.single.url.path, '/rest/v1/infaq_locations');
+    expect(sent.single.url.path, '/rest/v1/recipients');
     expect(sent.single.url.queryParameters['order'],
         startsWith('created_at.desc'));
     expect(list.map((e) => e.id), ['a', 'd']);
@@ -98,47 +96,42 @@ void main() {
   });
 
   test('insert: POST dengan badan toInsertMap, hurai balasan', () async {
-    stubAll((_) => jsonResp(dbRow(id: 'baru', remark: 'nota'), 201));
+    stubAll((_) => jsonResp(dbRow(id: 'baru'), 201));
 
     final r = await repo.insert(
       name: 'Ali',
       phoneNumber: '0123456789',
       address: 'Kuantan',
-      remark: 'nota',
       latitude: 3.5,
       longitude: 103.4,
     );
 
     final s = sent.single;
     expect(s.method, 'POST');
-    expect(s.url.path, '/rest/v1/infaq_locations');
+    expect(s.url.path, '/rest/v1/recipients');
     expect(s.json, {
       'name': 'Ali',
       'phone_number': '0123456789',
       'address': 'Kuantan',
-      'remark': 'nota',
       'latitude': 3.5,
       'longitude': 103.4,
     });
     expect(s.headers?['Prefer'], contains('return=representation'));
     expect(r.id, 'baru');
-    expect(r.remark, 'nota');
   });
 
   test('update: PATCH ke id betul, badan ada updated_at, tiada id', () async {
-    stubAll((_) => jsonResp(dbRow(id: 'x', remark: null)));
-    final item = Infaq.fromMap(dbRow(id: 'x', remark: 'lama'))
-        .copyWith(remark: null, name: 'Abu');
+    stubAll((_) => jsonResp(dbRow(id: 'x')));
+    final item = Recipient.fromMap(dbRow(id: 'x')).copyWith(name: 'Abu');
 
     final r = await repo.update(item);
 
     final s = sent.single;
     expect(s.method, 'PATCH');
-    expect(s.url.path, '/rest/v1/infaq_locations');
+    expect(s.url.path, '/rest/v1/recipients');
     expect(s.url.queryParameters['id'], 'eq.x');
     expect(s.json['name'], 'Abu');
-    expect(s.json.containsKey('remark'), isTrue);
-    expect(s.json['remark'], isNull);
+    expect(s.json.containsKey('remark'), isFalse);
     expect(s.json.containsKey('updated_at'), isTrue);
     expect(s.json.containsKey('id'), isFalse);
     expect(r.id, 'x');

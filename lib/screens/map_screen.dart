@@ -9,8 +9,10 @@ import '../core/app_router.dart';
 import '../core/app_spacing.dart';
 import '../core/app_theme.dart';
 import '../core/location_helper.dart';
-import '../models/infaq.dart';
-import '../providers/infaq_providers.dart';
+import '../models/recipient.dart';
+import '../providers/activity_providers.dart';
+import '../providers/aid_status_providers.dart';
+import '../providers/recipient_providers.dart';
 import '../widgets/app_snack.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/mini_map.dart';
@@ -27,6 +29,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   final _controller = MapController();
   LatLng? _me;
   final ValueNotifier<MapCamera?> _camera = ValueNotifier(null);
+  _AidFilter _filter = _AidFilter.all;
   bool _locating = false;
 
   @override
@@ -43,7 +46,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     });
   }
 
-  void _zoomInto(List<Infaq> members) {
+  void _zoomInto(List<Recipient> members) {
     final pts = members.map((e) => LatLng(e.latitude, e.longitude)).toList();
     final bounds = LatLngBounds.fromPoints(pts);
     final same = bounds.north == bounds.south && bounds.east == bounds.west;
@@ -75,33 +78,33 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     _controller.move(me, 16);
   }
 
-  void _showDetails(Infaq infaq) {
+  void _showDetails(Recipient recipient) {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (ctx) => _PinSheet(
-        infaq: infaq,
+        recipient: recipient,
         onDetail: () {
           Navigator.pop(ctx);
-          Navigator.pushNamed(context, AppRoutes.detail, arguments: infaq);
+          Navigator.pushNamed(context, AppRoutes.detail, arguments: recipient);
         },
       ),
     );
   }
 
-  Marker _pinMarker(Infaq infaq) => Marker(
-        point: LatLng(infaq.latitude, infaq.longitude),
+  Marker _pinMarker(Recipient recipient, {bool received = false}) => Marker(
+        point: LatLng(recipient.latitude, recipient.longitude),
         width: 48,
         height: 48,
         alignment: Alignment.topCenter,
         child: Semantics(
           button: true,
-          label: 'Penanda ${infaq.name}',
+          label: 'Penanda ${recipient.name}',
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => _showDetails(infaq),
-            child:
-                const Icon(Icons.location_pin, color: AppColors.navy, size: 32),
+            onTap: () => _showDetails(recipient),
+            child: Icon(Icons.location_pin,
+                color: received ? AppColors.gold : AppColors.navy, size: 32),
           ),
         ),
       );
@@ -142,24 +145,38 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final infaqAsync = ref.watch(infaqListProvider);
+    final recipientAsync = ref.watch(recipientListProvider);
+    final canEdit = ref.watch(canEditProvider);
+    final currentActivity = ref.watch(currentActivityProvider).valueOrNull;
+    final received = ref.watch(currentAidRecipientIdsProvider).valueOrNull ??
+        const <String>{};
+    final useFilter = canEdit && currentActivity != null;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Peta Lokasi Infaq')),
-      body: infaqAsync.when(
+      appBar: AppBar(title: const Text('Peta Lokasi Penerima')),
+      body: recipientAsync.when(
         loading: () => const SkeletonList(count: 3),
         error: (e, _) => EmptyState(
           title: 'Gagal dimuatkan',
           subtitle: 'Sila semak sambungan internet dan cuba lagi.',
-          onRetry: () => ref.invalidate(infaqListProvider),
+          onRetry: () => ref.invalidate(recipientListProvider),
         ),
         data: (items) {
           if (items.isEmpty) {
             return const EmptyState(
               title: 'Tiada penanda',
-              subtitle: 'Tambah data infaq dahulu.',
+              subtitle: 'Tambah penerima dahulu.',
             );
           }
+          final shown = !useFilter
+              ? items
+              : [
+                  for (final e in items)
+                    if (_filter == _AidFilter.all ||
+                        (_filter == _AidFilter.received) ==
+                            received.contains(e.id))
+                      e,
+                ];
           final points =
               items.map((e) => LatLng(e.latitude, e.longitude)).toList();
           final single = points.length == 1;
@@ -192,14 +209,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                     builder: (_, camera, __) {
                       final clusters = camera == null
                           ? [
-                              for (final e in items) MapCluster([e])
+                              for (final e in shown) MapCluster([e])
                             ]
-                          : clusterInfaq(items, camera);
+                          : clusterRecipients(shown, camera);
                       return MarkerLayer(
                         markers: [
                           for (final c in clusters)
                             if (c.members.length == 1)
-                              _pinMarker(c.members.first)
+                              _pinMarker(c.members.first,
+                                  received: useFilter &&
+                                      received.contains(c.members.first.id))
                             else
                               _clusterMarker(c),
                           if (_me != null)
@@ -234,6 +253,31 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   ),
                 ],
               ),
+              if (useFilter)
+                Positioned(
+                  top: AppSpace.sm,
+                  left: 0,
+                  right: 0,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: AppSpace.lg),
+                    child: Row(
+                      children: [
+                        for (final f in _AidFilter.values) ...[
+                          ChoiceChip(
+                            label: Text(f.label),
+                            selected: _filter == f,
+                            onSelected: (_) => setState(() => _filter = f),
+                            backgroundColor:
+                                Theme.of(context).colorScheme.surface,
+                          ),
+                          const SizedBox(width: AppSpace.sm),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
               Positioned(
                 right: AppSpace.lg,
                 bottom: 56,
@@ -258,6 +302,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 }
 
+enum _AidFilter {
+  all('Semua'),
+  received('Sudah terima'),
+  notReceived('Belum terima');
+
+  const _AidFilter(this.label);
+  final String label;
+}
+
 /// Zum paling tinggi di mana kelompok masih dibentuk; di atasnya semua pin
 /// dipaparkan sendiri.
 const _clusterOffZoom = 18.0;
@@ -265,7 +318,7 @@ const _clusterOffZoom = 18.0;
 /// Kumpulan rekod yang berdekatan pada zum semasa.
 class MapCluster {
   MapCluster(this.members);
-  final List<Infaq> members;
+  final List<Recipient> members;
 
   LatLng get center {
     var lat = 0.0, lng = 0.0;
@@ -280,7 +333,7 @@ class MapCluster {
 /// Pengelompokan ikut jarak dalam ruang piksel pada zum kamera semasa.
 /// Mana-mana dua kumpulan yang pusatnya lebih rapat daripada [minDistance]
 /// digabungkan, jadi bulatan kelompok (48 px) dan pin tidak bertindih.
-List<MapCluster> clusterInfaq(List<Infaq> items, MapCamera camera,
+List<MapCluster> clusterRecipients(List<Recipient> items, MapCamera camera,
     {double minDistance = 72}) {
   if (camera.zoom >= _clusterOffZoom) {
     return [
@@ -317,15 +370,15 @@ List<MapCluster> clusterInfaq(List<Infaq> items, MapCamera camera,
 }
 
 class _PixelGroup {
-  _PixelGroup(Offset p, Infaq e)
+  _PixelGroup(Offset p, Recipient e)
       : _sum = p,
         members = [e];
   Offset _sum;
-  final List<Infaq> members;
+  final List<Recipient> members;
 
   Offset get center => _sum / members.length.toDouble();
 
-  void add(Offset p, Infaq e) {
+  void add(Offset p, Recipient e) {
     _sum += p;
     members.add(e);
   }
@@ -337,8 +390,8 @@ class _PixelGroup {
 }
 
 class _PinSheet extends StatelessWidget {
-  const _PinSheet({required this.infaq, required this.onDetail});
-  final Infaq infaq;
+  const _PinSheet({required this.recipient, required this.onDetail});
+  final Recipient recipient;
   final VoidCallback onDetail;
 
   @override
@@ -352,23 +405,23 @@ class _PinSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(infaq.name,
+            Text(recipient.name,
                 style: theme.textTheme.titleLarge
                     ?.copyWith(fontWeight: FontWeight.w800)),
             const SizedBox(height: AppSpace.sm),
-            if (infaq.phoneNumber.isNotEmpty)
+            if (recipient.phoneNumber.isNotEmpty)
               Row(children: [
                 const Icon(Icons.phone_outlined, size: 18),
                 const SizedBox(width: AppSpace.sm),
-                Flexible(child: Text(infaq.phoneNumber)),
+                Flexible(child: Text(recipient.phoneNumber)),
               ]),
-            if (infaq.address.isNotEmpty) ...[
+            if (recipient.address.isNotEmpty) ...[
               const SizedBox(height: AppSpace.xs),
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Icon(Icons.home_outlined, size: 18),
                 const SizedBox(width: AppSpace.sm),
                 Expanded(
-                  child: Text(infaq.address,
+                  child: Text(recipient.address,
                       maxLines: 2, overflow: TextOverflow.ellipsis),
                 ),
               ]),

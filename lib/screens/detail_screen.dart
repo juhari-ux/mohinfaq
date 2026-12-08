@@ -7,16 +7,22 @@ import '../core/app_router.dart';
 import '../core/app_spacing.dart';
 import '../core/app_theme.dart';
 import '../core/relative_time.dart';
-import '../models/infaq.dart';
-import '../providers/infaq_providers.dart';
+import '../models/recipient.dart';
+import '../models/aid_record.dart';
+import '../providers/activity_providers.dart';
+import '../providers/aid_providers.dart';
+import '../providers/aid_status_providers.dart';
+import '../providers/recipient_providers.dart';
+import '../core/friendly_error.dart';
+import '../widgets/recipient_card.dart';
 import '../widgets/app_snack.dart';
 import '../widgets/mini_map.dart';
 import '../widgets/section_widgets.dart';
 
-/// Butiran rekod. Awam, tidak perlu login.
+/// Butiran penerima. Awam; sejarah bantuan hanya untuk editor/admin.
 class DetailScreen extends ConsumerStatefulWidget {
-  const DetailScreen({super.key, required this.infaq});
-  final Infaq infaq;
+  const DetailScreen({super.key, required this.recipient});
+  final Recipient recipient;
 
   @override
   ConsumerState<DetailScreen> createState() => _DetailScreenState();
@@ -35,13 +41,13 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     if (!ok && mounted) AppSnack.error(context, failMessage);
   }
 
-  Future<void> _call(Infaq i) {
+  Future<void> _call(Recipient i) {
     final number = i.phoneNumber.replaceAll(RegExp(r'[^0-9+]'), '');
     return _open(Uri(scheme: 'tel', path: number),
         'Tidak dapat membuka aplikasi telefon.');
   }
 
-  Future<void> _directions(Infaq i) {
+  Future<void> _directions(Recipient i) {
     final uri = Uri.https('www.google.com', '/maps/dir/', {
       'api': '1',
       'destination': '${i.latitude},${i.longitude}',
@@ -49,7 +55,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     return _open(uri, 'Tidak dapat membuka aplikasi peta.');
   }
 
-  Future<void> _copyAddress(Infaq i) async {
+  Future<void> _copyAddress(Recipient i) async {
     await Clipboard.setData(ClipboardData(text: i.address));
     if (mounted) AppSnack.success(context, 'Alamat disalin');
   }
@@ -57,10 +63,10 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final list = ref.watch(infaqListProvider).valueOrNull;
-    Infaq infaq = widget.infaq;
+    final list = ref.watch(recipientListProvider).valueOrNull;
+    Recipient recipient = widget.recipient;
     if (list != null) {
-      final match = list.where((e) => e.id == widget.infaq.id);
+      final match = list.where((e) => e.id == widget.recipient.id);
       if (match.isEmpty) {
         // Rekod telah dipadam: tutup skrin ini.
         if (!_popping) {
@@ -72,14 +78,14 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
           });
         }
       } else {
-        infaq = match.first;
+        recipient = match.first;
       }
     }
 
+    final canEdit = ref.watch(canEditProvider);
     final muted = theme.colorScheme.onSurfaceVariant;
-    final remark = infaq.remark?.trim() ?? '';
-    final hasPhone = infaq.phoneNumber.trim().isNotEmpty;
-    final hasAddress = infaq.address.trim().isNotEmpty;
+    final hasPhone = recipient.phoneNumber.trim().isNotEmpty;
+    final hasAddress = recipient.address.trim().isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Butiran Rekod')),
@@ -94,9 +100,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                   backgroundColor: theme.colorScheme.primary,
                   foregroundColor: theme.colorScheme.onPrimary,
                   child: Text(
-                    infaq.name.trim().isEmpty
+                    recipient.name.trim().isEmpty
                         ? '?'
-                        : infaq.name.trim().characters.first.toUpperCase(),
+                        : recipient.name.trim().characters.first.toUpperCase(),
                     style: const TextStyle(
                         fontSize: 22, fontWeight: FontWeight.w800),
                   ),
@@ -106,12 +112,12 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(infaq.name,
+                      Text(recipient.name,
                           style: theme.textTheme.titleLarge
                               ?.copyWith(fontWeight: FontWeight.w800)),
                       Text(
-                        'Ditambah ${relativeTimeBm(infaq.createdAt)} '
-                        '(${formatDateBm(infaq.createdAt)})',
+                        'Ditambah ${relativeTimeBm(recipient.createdAt)} '
+                        '(${formatDateBm(recipient.createdAt)})',
                         style:
                             theme.textTheme.bodySmall?.copyWith(color: muted),
                       ),
@@ -128,19 +134,13 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                   _InfoRow(
                     icon: Icons.phone_outlined,
                     label: 'Telefon',
-                    value: hasPhone ? infaq.phoneNumber : '-',
+                    value: hasPhone ? recipient.phoneNumber : '-',
                   ),
                   const Divider(height: AppSpace.xl),
                   _InfoRow(
                     icon: Icons.home_outlined,
                     label: 'Alamat',
-                    value: hasAddress ? infaq.address : '-',
-                  ),
-                  const Divider(height: AppSpace.xl),
-                  _InfoRow(
-                    icon: Icons.notes_outlined,
-                    label: 'Catatan',
-                    value: remark.isEmpty ? '-' : remark,
+                    value: hasAddress ? recipient.address : '-',
                   ),
                 ],
               ),
@@ -149,14 +149,14 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
             const SectionTitle(title: 'Lokasi', icon: Icons.place_outlined),
             const SizedBox(height: AppSpace.sm),
             MiniMap(
-              latitude: infaq.latitude,
-              longitude: infaq.longitude,
+              latitude: recipient.latitude,
+              longitude: recipient.longitude,
               height: 180,
             ),
             const SizedBox(height: AppSpace.xs),
             Text(
-              '${infaq.latitude.toStringAsFixed(6)}, '
-              '${infaq.longitude.toStringAsFixed(6)}',
+              '${recipient.latitude.toStringAsFixed(6)}, '
+              '${recipient.longitude.toStringAsFixed(6)}',
               style: theme.textTheme.bodySmall?.copyWith(color: muted),
             ),
             const SizedBox(height: AppSpace.lg),
@@ -166,7 +166,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                   child: _ActionButton(
                     icon: Icons.call_outlined,
                     label: 'Panggil',
-                    onPressed: hasPhone ? () => _call(infaq) : null,
+                    onPressed: hasPhone ? () => _call(recipient) : null,
                     kind: _ActionKind.filled,
                   ),
                 ),
@@ -175,7 +175,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                   child: _ActionButton(
                     icon: Icons.directions_outlined,
                     label: 'Arah',
-                    onPressed: () => _directions(infaq),
+                    onPressed: () => _directions(recipient),
                     kind: _ActionKind.tonal,
                   ),
                 ),
@@ -184,22 +184,31 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                   child: _ActionButton(
                     icon: Icons.copy_outlined,
                     label: 'Salin',
-                    onPressed: hasAddress ? () => _copyAddress(infaq) : null,
+                    onPressed:
+                        hasAddress ? () => _copyAddress(recipient) : null,
                     kind: _ActionKind.outlined,
                   ),
                 ),
               ],
             ),
+            if (canEdit) ...[
+              const SizedBox(height: AppSpace.lg),
+              _AidAction(recipient: recipient),
+            ],
             const SizedBox(height: AppSpace.lg),
             OutlinedButton.icon(
               onPressed: () => Navigator.pushNamed(
                 context,
                 AppRoutes.edit,
-                arguments: infaq,
+                arguments: recipient,
               ),
               icon: const Icon(Icons.edit_outlined),
               label: const Text('Ubah'),
             ),
+            if (canEdit) ...[
+              const SizedBox(height: AppSpace.xl),
+              _AidHistory(recipient: recipient),
+            ],
           ],
         ),
       ),
@@ -288,5 +297,228 @@ class _ActionButton extends StatelessWidget {
       case _ActionKind.outlined:
         return OutlinedButton(onPressed: onPressed, style: style, child: child);
     }
+  }
+}
+
+/// Butang "Rekod bantuan" atau label "Sudah terima dalam <aktiviti>".
+class _AidAction extends ConsumerWidget {
+  const _AidAction({required this.recipient});
+  final Recipient recipient;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final current = ref.watch(currentActivityProvider);
+    final history = ref.watch(aidHistoryProvider(recipient.id));
+
+    final activity = current.valueOrNull;
+    if (current.isLoading || history.isLoading) {
+      return const Center(
+          child: SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2)));
+    }
+    if (activity == null) {
+      return const AppCard(
+        child: Row(children: [
+          Icon(Icons.info_outline),
+          SizedBox(width: AppSpace.md),
+          Expanded(
+              child: Text(
+                  'Tiada aktiviti semasa. Minta admin menetapkannya sebelum merekod bantuan.')),
+        ]),
+      );
+    }
+    final received =
+        history.valueOrNull?.any((r) => r.activityId == activity.id) ?? false;
+    if (received) {
+      return AppCard(
+        child: ReceivedTag(label: 'Sudah terima dalam ${activity.name}'),
+      );
+    }
+    return FilledButton.icon(
+      onPressed: () => Navigator.pushNamed(
+        context,
+        AppRoutes.aid,
+        arguments: AidFormArgs(recipient),
+      ),
+      icon: const Icon(Icons.volunteer_activism_outlined),
+      label: Text('Rekod bantuan (${activity.name})',
+          maxLines: 1, overflow: TextOverflow.ellipsis),
+    );
+  }
+}
+
+class _AidHistory extends ConsumerWidget {
+  const _AidHistory({required this.recipient});
+  final Recipient recipient;
+
+  Future<void> _delete(BuildContext context, WidgetRef ref, AidRecord r,
+      String activityName) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: Icon(Icons.warning_amber_rounded,
+            color: Theme.of(ctx).colorScheme.error),
+        title: const Text('Padam rekod bantuan?'),
+        content: Text(
+            'Rekod bantuan dalam "$activityName" akan dipadam. Tindakan ini tidak boleh dibatalkan.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Padam'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    final done =
+        await ref.read(aidActionControllerProvider.notifier).delete(r.id);
+    if (!context.mounted) return;
+    if (done) {
+      AppSnack.success(context, 'Rekod bantuan dipadam');
+    } else {
+      AppSnack.error(
+          context, friendlyError(ref.read(aidActionControllerProvider).error));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final history = ref.watch(aidHistoryProvider(recipient.id));
+    final activities = ref.watch(activityListProvider).valueOrNull ?? const [];
+    String nameOf(String id) {
+      for (final a in activities) {
+        if (a.id == id) return a.name;
+      }
+      return 'Aktiviti';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SectionTitle(title: 'Sejarah bantuan', icon: Icons.history),
+        const SizedBox(height: AppSpace.sm),
+        history.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => AppCard(
+            child: Row(children: [
+              const Expanded(
+                  child: Text('Sejarah bantuan tidak dapat dimuatkan.')),
+              TextButton(
+                onPressed: () =>
+                    ref.invalidate(aidHistoryProvider(recipient.id)),
+                child: const Text('Cuba lagi'),
+              ),
+            ]),
+          ),
+          data: (list) {
+            if (list.isEmpty) {
+              return const AppCard(
+                  child: Text('Belum ada rekod bantuan untuk penerima ini.'));
+            }
+            return Column(
+              children: [
+                for (final r in list)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpace.sm),
+                    child: AppCard(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(nameOf(r.activityId),
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.w800)),
+                                const SizedBox(height: AppSpace.xs),
+                                Text(
+                                  [
+                                    formatDateBm(r.givenAt),
+                                    if (r.aidType != null)
+                                      kAidTypes[r.aidType] ?? r.aidType!,
+                                    if (r.amountRm != null)
+                                      'RM ${r.amountRm!.toStringAsFixed(2)}',
+                                  ].join(' · '),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                      color:
+                                          theme.colorScheme.onSurfaceVariant),
+                                ),
+                                if (r.tags.isNotEmpty) ...[
+                                  const SizedBox(height: AppSpace.xs),
+                                  Wrap(
+                                    spacing: AppSpace.xs,
+                                    runSpacing: AppSpace.xs,
+                                    children: [
+                                      for (final t in r.tags)
+                                        Chip(
+                                          label: Text(kAidTags[t] ?? t),
+                                          visualDensity: VisualDensity.compact,
+                                          materialTapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                                if (r.householdSize != null ||
+                                    r.monthlyIncomeRm != null ||
+                                    r.housing != null) ...[
+                                  const SizedBox(height: AppSpace.xs),
+                                  Text(
+                                    [
+                                      if (r.householdSize != null)
+                                        '${r.householdSize} orang isi rumah',
+                                      if (r.monthlyIncomeRm != null)
+                                        'Pendapatan RM ${r.monthlyIncomeRm!.toStringAsFixed(0)}',
+                                      if (r.housing != null)
+                                        kHousingTypes[r.housing] ?? r.housing!,
+                                    ].join(' · '),
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ],
+                                if ((r.notes ?? '').trim().isNotEmpty) ...[
+                                  const SizedBox(height: AppSpace.sm),
+                                  Text(r.notes!.trim(),
+                                      style: theme.textTheme.bodyMedium),
+                                ],
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Ubah rekod bantuan',
+                            icon: const Icon(Icons.edit_outlined),
+                            onPressed: () => Navigator.pushNamed(
+                              context,
+                              AppRoutes.aid,
+                              arguments: AidFormArgs(recipient, record: r),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Padam rekod bantuan',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () =>
+                                _delete(context, ref, r, nameOf(r.activityId)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
   }
 }

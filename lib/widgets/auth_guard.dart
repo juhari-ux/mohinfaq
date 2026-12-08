@@ -9,8 +9,11 @@ import 'empty_state.dart';
 /// Belum login: skrin login. Login tapi role pending atau profil tiada:
 /// skrin menunggu kelulusan. Editor atau admin: kandungan asal.
 class AuthGuard extends ConsumerWidget {
-  const AuthGuard({super.key, required this.child});
+  const AuthGuard({super.key, required this.child, this.adminOnly = false});
   final Widget child;
+
+  /// Hanya admin boleh membuka kandungan (cth. skrin Aktiviti).
+  final bool adminOnly;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -29,7 +32,11 @@ class AuthGuard extends ConsumerWidget {
           onRetry: () => ref.invalidate(userProfileProvider),
         ),
       ),
-      data: (p) => (p != null && p.canEdit) ? child : const _PendingApproval(),
+      data: (p) {
+        if (p == null || !p.canEdit) return const _PendingApproval();
+        if (adminOnly && !p.isAdmin) return const _AdminOnly();
+        return child;
+      },
     );
   }
 }
@@ -76,6 +83,21 @@ class _PendingApproval extends ConsumerWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _AdminOnly extends StatelessWidget {
+  const _AdminOnly();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Akses Terhad')),
+      body: const EmptyState(
+        title: 'Hanya admin',
+        subtitle: 'Skrin ini hanya boleh dibuka oleh admin.',
       ),
     );
   }

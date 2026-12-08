@@ -3,5 +3,7 @@ class AppConstants {
   static const supabaseAnonKey =
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFndGtoanBldmJycWxkYWl2cHZ3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE5MDc5MjcsImV4cCI6MjA4NzQ4MzkyN30.7FPjaQ1hflw3YHSnjC41_31o0DiQIOrIw-LG2ZT93uc';
 
-  static const tableInfaqLocations = 'infaq_locations';
+  static const tableRecipients = 'recipients';
+  static const tableActivities = 'activities';
+  static const tableAidRecords = 'aid_records';
 }

@@ -3,34 +3,36 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../core/app_router.dart';
 import '../core/app_spacing.dart';
+import '../core/duplicate_check.dart';
 import '../core/friendly_error.dart';
 import '../core/location_helper.dart';
-import '../models/infaq.dart';
-import '../providers/infaq_providers.dart';
+import '../models/recipient.dart';
+import '../providers/recipient_providers.dart';
 import '../widgets/app_snack.dart';
 import '../widgets/mini_map.dart';
 import '../widgets/section_widgets.dart';
 
-/// Borang tunggal untuk Tambah (initial == null) dan Ubah.
-class InfaqFormScreen extends ConsumerStatefulWidget {
-  const InfaqFormScreen({super.key, this.initial});
-  final Infaq? initial;
+/// Borang penerima: Penerima baru (initial == null) atau Ubah. Selepas simpan
+/// penerima baru, terus ke borang bantuan.
+class RecipientFormScreen extends ConsumerStatefulWidget {
+  const RecipientFormScreen({super.key, this.initial});
+  final Recipient? initial;
 
   @override
-  ConsumerState<InfaqFormScreen> createState() => _InfaqFormScreenState();
+  ConsumerState<RecipientFormScreen> createState() =>
+      _RecipientFormScreenState();
 }
 
-class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
+class _RecipientFormScreenState extends ConsumerState<RecipientFormScreen> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameCtrl;
   late final TextEditingController _phoneCtrl;
   late final TextEditingController _addressCtrl;
-  late final TextEditingController _remarkCtrl;
 
   final _phoneFocus = FocusNode();
   final _addressFocus = FocusNode();
-  final _remarkFocus = FocusNode();
 
   double? _lat;
   double? _lng;
@@ -48,7 +50,6 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
     _nameCtrl = TextEditingController(text: i?.name ?? '');
     _phoneCtrl = TextEditingController(text: i?.phoneNumber ?? '');
     _addressCtrl = TextEditingController(text: i?.address ?? '');
-    _remarkCtrl = TextEditingController(text: i?.remark ?? '');
     _lat = i?.latitude;
     _lng = i?.longitude;
     // Rekod baharu: ambil lokasi automatik. Ubah: kekalkan lokasi sedia ada
@@ -61,10 +62,8 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
     _addressCtrl.dispose();
-    _remarkCtrl.dispose();
     _phoneFocus.dispose();
     _addressFocus.dispose();
-    _remarkFocus.dispose();
     super.dispose();
   }
 
@@ -73,13 +72,11 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
     if (i == null) {
       return _nameCtrl.text.trim().isNotEmpty ||
           _phoneCtrl.text.trim().isNotEmpty ||
-          _addressCtrl.text.trim().isNotEmpty ||
-          _remarkCtrl.text.trim().isNotEmpty;
+          _addressCtrl.text.trim().isNotEmpty;
     }
     return _nameCtrl.text.trim() != i.name.trim() ||
         _phoneCtrl.text.trim() != i.phoneNumber.trim() ||
         _addressCtrl.text.trim() != i.address.trim() ||
-        _remarkCtrl.text.trim() != (i.remark ?? '').trim() ||
         _lat != i.latitude ||
         _lng != i.longitude;
   }
@@ -145,20 +142,29 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
       return;
     }
 
-    final controller = ref.read(infaqActionControllerProvider.notifier);
+    final controller = ref.read(recipientActionControllerProvider.notifier);
     final name = _nameCtrl.text.trim();
     final phone = _phoneCtrl.text.trim();
     final address = _addressCtrl.text.trim();
-    final remark =
-        _remarkCtrl.text.trim().isEmpty ? null : _remarkCtrl.text.trim();
 
-    final Infaq? result;
+    if (!_isEdit) {
+      final existing = await _checkDuplicates(name, phone);
+      if (!mounted) return;
+      if (existing == _cancelSave) return;
+      if (existing is Recipient) {
+        _saved = true;
+        Navigator.pushReplacementNamed(context, AppRoutes.aid,
+            arguments: AidFormArgs(existing));
+        return;
+      }
+    }
+
+    final Recipient? result;
     if (_isEdit) {
       result = await controller.update(widget.initial!.copyWith(
         name: name,
         phoneNumber: phone,
         address: address,
-        remark: remark,
         latitude: _lat!,
         longitude: _lng!,
       ));
@@ -167,7 +173,6 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
         name: name,
         phoneNumber: phone,
         address: address,
-        remark: remark,
         latitude: _lat!,
         longitude: _lng!,
       );
@@ -176,16 +181,97 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
 
     if (result != null) {
       _saved = true;
-      AppSnack.success(
-          context, _isEdit ? 'Berjaya dikemas kini' : 'Berjaya disimpan');
-      Navigator.pop(context);
+      if (_isEdit) {
+        AppSnack.success(context, 'Berjaya dikemas kini');
+        Navigator.pop(context);
+      } else {
+        AppSnack.success(context, 'Penerima disimpan. Sila rekod bantuan.');
+        Navigator.pushReplacementNamed(context, AppRoutes.aid,
+            arguments: AidFormArgs(result));
+      }
     } else {
-      final err = ref.read(infaqActionControllerProvider).error;
+      final err = ref.read(recipientActionControllerProvider).error;
       AppSnack.error(
         context,
         '${_isEdit ? 'Gagal mengemas kini.' : 'Gagal menyimpan.'} ${friendlyError(err)}',
       );
     }
+  }
+
+  static const Object _cancelSave = Object();
+
+  /// Pulang null (teruskan simpan), [Recipient] (guna sedia ada) atau
+  /// [_cancelSave] (pengguna menutup dialog).
+  Future<Object?> _checkDuplicates(String name, String phone) async {
+    List<Recipient> all;
+    try {
+      all = await ref.read(recipientListProvider.future);
+    } catch (_) {
+      return null; // Tidak dapat semak: jangan sekat penyimpanan.
+    }
+    final similar = findSimilarRecipients(
+      all,
+      name: name,
+      phone: phone,
+      lat: _lat,
+      lng: _lng,
+    );
+    if (similar.isEmpty || !mounted) return null;
+
+    final choice = await showDialog<Object>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.people_outline),
+        title: const Text('Mungkin sudah wujud'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                  'Penerima berikut nampak serupa (nama, telefon atau lokasi). Pilih untuk guna yang sedia ada.'),
+              const SizedBox(height: AppSpace.sm),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final r in similar.take(5))
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(r.name,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                          r.phoneNumber.isEmpty ? r.address : r.phoneNumber,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: TextButton(
+                          onPressed: () => Navigator.pop(ctx, r),
+                          child: const Text('Guna sedia ada'),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _cancelSave),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Teruskan'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null) return _cancelSave;
+    if (choice == true) return null;
+    return choice;
   }
 
   Future<void> _delete() async {
@@ -194,8 +280,9 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         icon: Icon(Icons.warning_amber_rounded, color: scheme.error),
-        title: const Text('Padam rekod ini?'),
-        content: const Text('Tindakan ini tidak boleh dibatalkan.'),
+        title: const Text('Padam penerima ini?'),
+        content: const Text(
+            'Semua sejarah bantuan penerima ini turut dipadam. Tindakan ini tidak boleh dibatalkan.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -215,7 +302,7 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
     if (confirmed != true) return;
 
     final ok = await ref
-        .read(infaqActionControllerProvider.notifier)
+        .read(recipientActionControllerProvider.notifier)
         .delete(widget.initial!.id);
     if (!mounted) return;
     if (ok) {
@@ -223,14 +310,14 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
       AppSnack.success(context, 'Berjaya dipadam');
       Navigator.pop(context);
     } else {
-      final err = ref.read(infaqActionControllerProvider).error;
+      final err = ref.read(recipientActionControllerProvider).error;
       AppSnack.error(context, 'Gagal memadam. ${friendlyError(err)}');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final busy = ref.watch(infaqActionControllerProvider).isLoading;
+    final busy = ref.watch(recipientActionControllerProvider).isLoading;
     final theme = Theme.of(context);
 
     return PopScope(
@@ -246,11 +333,11 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(_isEdit ? 'Ubah Infaq' : 'Tambah Infaq'),
+          title: Text(_isEdit ? 'Ubah Penerima' : 'Penerima Baru'),
           actions: [
             if (_isEdit)
               IconButton(
-                tooltip: 'Padam rekod',
+                tooltip: 'Padam penerima',
                 onPressed: busy ? null : _delete,
                 icon: const Icon(Icons.delete_outline),
               ),
@@ -319,33 +406,13 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
                             controller: _addressCtrl,
                             focusNode: _addressFocus,
                             keyboardType: TextInputType.multiline,
-                            textInputAction: TextInputAction.next,
+                            textInputAction: TextInputAction.done,
                             textCapitalization: TextCapitalization.words,
                             minLines: 2,
                             maxLines: 4,
-                            onFieldSubmitted: (_) =>
-                                _remarkFocus.requestFocus(),
                             decoration: const InputDecoration(
                               labelText: 'Alamat Rumah',
                               prefixIcon: Icon(Icons.location_city_outlined),
-                              alignLabelWithHint: true,
-                            ),
-                          ),
-                          const SizedBox(height: AppSpace.xl),
-                          const SectionTitle(
-                              title: 'Catatan', icon: Icons.notes_outlined),
-                          const SizedBox(height: AppSpace.sm),
-                          TextFormField(
-                            controller: _remarkCtrl,
-                            focusNode: _remarkFocus,
-                            keyboardType: TextInputType.multiline,
-                            textInputAction: TextInputAction.newline,
-                            minLines: 2,
-                            maxLines: 5,
-                            decoration: const InputDecoration(
-                              labelText: 'Catatan (pilihan)',
-                              hintText:
-                                  'Contoh: bilangan isi rumah, pendapatan bulanan, status kediaman',
                               alignLabelWithHint: true,
                             ),
                           ),
@@ -446,7 +513,9 @@ class _InfaqFormScreenState extends ConsumerState<InfaqFormScreen> {
                           : const Icon(Icons.save_outlined),
                       label: Text(busy
                           ? 'Menyimpan...'
-                          : (_isEdit ? 'Simpan Perubahan' : 'Simpan Rekod')),
+                          : (_isEdit
+                              ? 'Simpan Perubahan'
+                              : 'Simpan dan Teruskan')),
                     ),
                   ),
                 ),

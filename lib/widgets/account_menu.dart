@@ -47,6 +47,9 @@ class AccountMenu extends ConsumerWidget {
       ),
       onSelected: (v) {
         if (v == 'logout') ref.read(authServiceProvider).signOut();
+        if (v == 'activities') {
+          Navigator.pushNamed(context, AppRoutes.activities);
+        }
       },
       itemBuilder: (_) => [
         PopupMenuItem<String>(
@@ -63,6 +66,15 @@ class AccountMenu extends ConsumerWidget {
           ),
         ),
         const PopupMenuDivider(),
+        if (profile?.isAdmin ?? false)
+          const PopupMenuItem<String>(
+            value: 'activities',
+            child: Row(children: [
+              Icon(Icons.event_outlined, size: 20),
+              SizedBox(width: 12),
+              Text('Aktiviti'),
+            ]),
+          ),
         const PopupMenuItem<String>(
           value: 'logout',
           child: Row(children: [

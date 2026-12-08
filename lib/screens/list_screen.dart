@@ -5,12 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/app_router.dart';
 import '../core/app_spacing.dart';
 import '../core/app_theme.dart';
-import '../models/infaq.dart';
+import '../models/recipient.dart';
+import '../providers/activity_providers.dart';
+import '../providers/aid_providers.dart';
+import '../providers/aid_status_providers.dart';
 import '../providers/auth_providers.dart';
-import '../providers/infaq_providers.dart';
+import '../providers/recipient_providers.dart';
 import '../widgets/account_menu.dart';
 import '../widgets/empty_state.dart';
-import '../widgets/infaq_card.dart';
+import '../widgets/recipient_card.dart';
 import '../widgets/section_widgets.dart';
 import '../widgets/skeleton.dart';
 
@@ -45,15 +48,15 @@ class _ListScreenState extends ConsumerState<ListScreen> {
   }
 
   Future<void> _refresh() async {
-    ref.invalidate(infaqListProvider);
+    ref.invalidate(recipientListProvider);
     try {
-      await ref.read(infaqListProvider.future);
+      await ref.read(recipientListProvider.future);
     } catch (_) {
       // Ralat dipaparkan oleh keadaan error provider.
     }
   }
 
-  List<Infaq> _filter(List<Infaq> items, String query) {
+  List<Recipient> _filter(List<Recipient> items, String query) {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return items;
     return items.where((x) {
@@ -70,7 +73,7 @@ class _ListScreenState extends ConsumerState<ListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final infaqAsync = ref.watch(infaqListProvider);
+    final infaqAsync = ref.watch(recipientListProvider);
     final items = infaqAsync.valueOrNull;
 
     return Scaffold(
@@ -105,7 +108,7 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                   error: (e, _) => EmptyState(
                     title: 'Gagal dimuatkan',
                     subtitle: 'Sila semak sambungan internet dan cuba lagi.',
-                    onRetry: () => ref.invalidate(infaqListProvider),
+                    onRetry: () => ref.invalidate(recipientListProvider),
                   ),
                   data: (items) => _buildData(context, items),
                 ),
@@ -117,7 +120,18 @@ class _ListScreenState extends ConsumerState<ListScreen> {
     );
   }
 
-  ({int total, int today, int week}) _stats(List<Infaq> items) {
+  List<(String, String)> _stats(List<Recipient> items) {
+    if (ref.watch(canEditProvider)) {
+      final counts = ref.watch(aidCountsProvider).valueOrNull ?? const {};
+      final received =
+          ref.watch(currentAidRecipientIdsProvider).valueOrNull ?? const {};
+      final repeat = counts.values.where((c) => c > 1).length;
+      return [
+        ('Penerima', '${items.length}'),
+        ('Terima', '${received.length}'),
+        ('Berulang', '$repeat'),
+      ];
+    }
     final now = DateTime.now();
     final today = items.where((e) {
       final dt = e.createdAt?.toLocal();
@@ -129,20 +143,28 @@ class _ListScreenState extends ConsumerState<ListScreen> {
     final weekAgo = now.subtract(const Duration(days: 7));
     final week =
         items.where((e) => e.createdAt?.isAfter(weekAgo) ?? false).length;
-    return (total: items.length, today: today, week: week);
+    return [
+      ('Penerima', '${items.length}'),
+      ('Hari ini', '$today'),
+      ('7 hari', '$week'),
+    ];
   }
 
-  Widget _buildData(BuildContext context, List<Infaq> items) {
+  Widget _buildData(BuildContext context, List<Recipient> items) {
     final theme = Theme.of(context);
     final query = _searchCtrl.text;
     final filtered = _filter(items, query);
     final searching = query.trim().isNotEmpty;
+    final counts = ref.watch(aidCountsProvider).valueOrNull ?? const {};
+    final received =
+        ref.watch(currentAidRecipientIdsProvider).valueOrNull ?? const {};
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Ruang untuk kad statistik yang bertindih separuh pada kepala.
         const SizedBox(height: AppSpace.lg),
+        const _CurrentActivityCard(),
         TextField(
           controller: _searchCtrl,
           onChanged: (_) => setState(() {}),
@@ -165,7 +187,7 @@ class _ListScreenState extends ConsumerState<ListScreen> {
             icon: Icons.inbox_outlined,
             title: 'Belum ada rekod',
             message:
-                'Tekan butang Tambah untuk menyimpan lokasi infaq pertama anda.',
+                'Tekan butang Tambah untuk menyimpan penerima pertama anda.',
           )
         else if (filtered.isEmpty)
           _MessageBlock(
@@ -184,20 +206,74 @@ class _ListScreenState extends ConsumerState<ListScreen> {
                 ?.copyWith(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: AppSpace.sm),
-          for (final infaq in filtered)
+          for (final recipient in filtered)
             Padding(
               padding: const EdgeInsets.only(bottom: AppSpace.sm),
-              child: InfaqCard(
-                infaq: infaq,
+              child: RecipientCard(
+                recipient: recipient,
+                aidCount: counts[recipient.id] ?? 0,
+                receivedCurrent: received.contains(recipient.id),
                 onTap: () => Navigator.pushNamed(
                   context,
                   AppRoutes.detail,
-                  arguments: infaq,
+                  arguments: recipient,
                 ),
               ),
             ),
         ],
       ],
+    );
+  }
+}
+
+/// "Aktiviti semasa: <nama>" untuk semua pengguna.
+class _CurrentActivityCard extends ConsumerWidget {
+  const _CurrentActivityCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(currentActivityProvider);
+    if (async.isLoading || async.hasError) return const SizedBox.shrink();
+    final activity = async.valueOrNull;
+    final theme = Theme.of(context);
+    final isAdmin = ref.watch(isAdminProvider);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpace.md),
+      child: AppCard(
+        padding: const EdgeInsets.symmetric(
+            horizontal: AppSpace.lg, vertical: AppSpace.md),
+        onTap: isAdmin
+            ? () => Navigator.pushNamed(context, AppRoutes.activities)
+            : null,
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppColors.gold.withValues(alpha: .2),
+                borderRadius: BorderRadius.circular(AppRadius.md),
+              ),
+              child: const Icon(Icons.event_available_outlined,
+                  color: AppColors.gold),
+            ),
+            const SizedBox(width: AppSpace.md),
+            Expanded(
+              child: Text(
+                activity == null
+                    ? 'Tiada aktiviti semasa'
+                    : 'Aktiviti semasa: ${activity.name}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (isAdmin) const Icon(Icons.chevron_right),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -227,7 +303,7 @@ class _SkeletonColumn extends StatelessWidget {
 class _HomeHeader extends ConsumerWidget {
   const _HomeHeader({required this.count, required this.stats});
   final int? count;
-  final ({int total, int today, int week})? stats;
+  final List<(String, String)>? stats;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -342,17 +418,12 @@ class _HomeHeader extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
               child: Row(
                 children: [
-                  Expanded(
-                      child:
-                          _StatTile(label: 'Jumlah', value: '${stats!.total}')),
-                  const SizedBox(width: AppSpace.sm),
-                  Expanded(
-                      child: _StatTile(
-                          label: 'Hari ini', value: '${stats!.today}')),
-                  const SizedBox(width: AppSpace.sm),
-                  Expanded(
-                      child:
-                          _StatTile(label: '7 hari', value: '${stats!.week}')),
+                  for (var n = 0; n < stats!.length; n++) ...[
+                    if (n > 0) const SizedBox(width: AppSpace.sm),
+                    Expanded(
+                        child: _StatTile(
+                            label: stats![n].$1, value: stats![n].$2)),
+                  ],
                 ],
               ),
             ),

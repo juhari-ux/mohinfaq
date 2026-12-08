@@ -89,6 +89,7 @@ class UserProfile {
   final String? fullName;
 
   bool get canEdit => role == 'editor' || role == 'admin';
+  bool get isAdmin => role == 'admin';
 }
 
 final userProfileProvider = FutureProvider<UserProfile?>((ref) async {

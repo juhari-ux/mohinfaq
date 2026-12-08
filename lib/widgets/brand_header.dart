@@ -5,7 +5,8 @@ import '../core/app_theme.dart';
 
 /// Kepala jenama biru dengan teks putih untuk skrin login dan daftar.
 class BrandHeader extends StatelessWidget {
-  const BrandHeader({super.key, this.tagline = 'Rekod dan peta lokasi infaq'});
+  const BrandHeader(
+      {super.key, this.tagline = 'Rekod penerima dan bantuan infaq'});
   final String tagline;
 
   @override
