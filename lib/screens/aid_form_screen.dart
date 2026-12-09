@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/app_spacing.dart';
+import '../core/data_exception.dart';
 import '../core/friendly_error.dart';
 import '../core/relative_time.dart';
 import '../models/activity.dart';
@@ -15,8 +16,18 @@ import '../providers/package_providers.dart';
 import '../widgets/app_snack.dart';
 import '../widgets/section_widgets.dart';
 
-/// Borang bantuan: tambah ([record] == null) atau ubah. Aktiviti semasa
-/// dipaparkan, tidak dipilih.
+/// Satu item katalog yang dipilih dalam skrin sumbangan.
+class _PickedItem {
+  _PickedItem(this.id, this.name, this.unit, this.qty);
+  final String id;
+  final String name;
+  final String unit;
+  double qty;
+}
+
+/// Skrin sumbangan: satu skrin untuk baru ([record] == null) dan ubah.
+/// Pakej (stepper), item katalog (bottom sheet) dan butiran lain (pilihan).
+/// Jenis bantuan tidak dipilih: DB menetapkannya.
 class AidFormScreen extends ConsumerStatefulWidget {
   const AidFormScreen({super.key, required this.recipient, this.record});
   final Recipient recipient;
@@ -28,6 +39,7 @@ class AidFormScreen extends ConsumerStatefulWidget {
 
 class _AidFormScreenState extends ConsumerState<AidFormScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _detailsCtrl = ExpansibleController();
   late final TextEditingController _amountCtrl;
   late final TextEditingController _householdCtrl;
   late final TextEditingController _incomeCtrl;
@@ -36,15 +48,19 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
   final _incomeFocus = FocusNode();
   final _notesFocus = FocusNode();
 
-  String? _aidType;
+  /// Rekod yang sedang diubah (null = baru). Boleh bertukar ke mod ubah
+  /// selepas ralat pendua.
+  AidRecord? _record;
   String? _housing;
   late Set<String> _tags;
   late Map<String, int> _pkgQty;
-  bool _pkgError = false;
+  late List<_PickedItem> _items;
   late DateTime _givenAt;
+  bool _emptyError = false;
   bool _saved = false;
+  late String _initialSig;
 
-  bool get _isEdit => widget.record != null;
+  bool get _isEdit => _record != null;
 
   String _num(double? v) {
     if (v == null) return '';
@@ -54,20 +70,25 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
   @override
   void initState() {
     super.initState();
-    final r = widget.record;
+    _record = widget.record;
+    final r = _record;
     _amountCtrl = TextEditingController(text: _num(r?.amountRm));
     _householdCtrl =
         TextEditingController(text: r?.householdSize?.toString() ?? '');
     _incomeCtrl = TextEditingController(text: _num(r?.monthlyIncomeRm));
     _notesCtrl = TextEditingController(text: r?.notes ?? '');
-    _aidType = r?.aidType ?? (_isEdit ? null : 'tunai');
     _housing = r?.housing;
     _tags = {...?r?.tags};
     _pkgQty = {
       for (final p in r?.packages ?? const <AidRecordPackage>[])
         p.packageId: p.quantity
     };
+    _items = [
+      for (final i in r?.items ?? const <AidRecordItem>[])
+        _PickedItem(i.itemId, i.itemName, i.unit, i.quantity),
+    ];
     _givenAt = r?.givenAt?.toLocal() ?? DateTime.now();
+    _initialSig = _signature();
   }
 
   @override
@@ -82,38 +103,34 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
     super.dispose();
   }
 
-  bool get _dirty {
-    final r = widget.record;
-    if (r == null) {
-      return _amountCtrl.text.trim().isNotEmpty ||
-          _householdCtrl.text.trim().isNotEmpty ||
-          _incomeCtrl.text.trim().isNotEmpty ||
-          _notesCtrl.text.trim().isNotEmpty ||
-          _tags.isNotEmpty ||
-          _pkgQty.values.any((q) => q > 0) ||
-          _housing != null ||
-          _aidType != 'tunai';
-    }
-    return _amountCtrl.text.trim() != _num(r.amountRm) ||
-        _householdCtrl.text.trim() != (r.householdSize?.toString() ?? '') ||
-        _incomeCtrl.text.trim() != _num(r.monthlyIncomeRm) ||
-        _notesCtrl.text.trim() != (r.notes ?? '').trim() ||
-        _aidType != r.aidType ||
-        _housing != r.housing ||
-        _tags.length != r.tags.length ||
-        !_tags.containsAll(r.tags) ||
-        !_samePackages(r.packages);
+  /// Ringkasan keadaan skrin untuk mengesan perubahan belum disimpan.
+  String _signature() {
+    final pk = _pkgQty.entries.where((e) => e.value > 0).toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    final it = [..._items]..sort((a, b) => a.id.compareTo(b.id));
+    final tags = _tags.toList()..sort();
+    return [
+      _amountCtrl.text.trim(),
+      _householdCtrl.text.trim(),
+      _incomeCtrl.text.trim(),
+      _notesCtrl.text.trim(),
+      _housing ?? '',
+      tags.join(','),
+      pk.map((e) => '${e.key}:${e.value}').join(','),
+      it.map((e) => '${e.id}:${e.qty}').join(','),
+      _isEdit ? _givenAt.toIso8601String() : '',
+    ].join('|');
   }
 
-  bool _samePackages(List<AidRecordPackage> original) {
-    final now = {
-      for (final e in _pkgQty.entries)
-        if (e.value > 0) e.key: e.value,
-    };
-    final before = {for (final p in original) p.packageId: p.quantity};
-    if (now.length != before.length) return false;
-    return now.entries.every((e) => before[e.key] == e.value);
-  }
+  bool get _dirty => _signature() != _initialSig;
+
+  bool get _hasDetails =>
+      _amountCtrl.text.trim().isNotEmpty ||
+      _householdCtrl.text.trim().isNotEmpty ||
+      _incomeCtrl.text.trim().isNotEmpty ||
+      _notesCtrl.text.trim().isNotEmpty ||
+      _housing != null ||
+      _tags.isNotEmpty;
 
   Future<bool> _confirmDiscard() async {
     final ok = await showDialog<bool>(
@@ -166,54 +183,154 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
     return null;
   }
 
+  Future<void> _addItem() async {
+    final picked = await showModalBottomSheet<AidItem>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => _ItemSheet(selectedIds: {for (final i in _items) i.id}),
+    );
+    if (picked == null || !mounted) return;
+    if (_items.any((i) => i.id == picked.id)) return;
+    setState(() {
+      _items.add(_PickedItem(picked.id, picked.name, picked.unit, 1));
+      _emptyError = false;
+    });
+  }
+
   Future<void> _save(Activity? activity) async {
     FocusScope.of(context).unfocus();
-    if (!_formKey.currentState!.validate()) return;
-    final activityId = widget.record?.activityId ?? activity?.id;
+    if (!_formKey.currentState!.validate()) {
+      // Medan tidak sah mungkin tersembunyi dalam "Butiran lain".
+      _detailsCtrl.expand();
+      return;
+    }
+    final activityId = _record?.activityId ?? activity?.id;
     if (activityId == null) return;
 
-    final selected = [
-      if (_aidType == 'pakej')
-        for (final e in _pkgQty.entries)
-          if (e.value > 0)
-            AidRecordPackage(packageId: e.key, quantity: e.value),
+    final packages = [
+      for (final e in _pkgQty.entries)
+        if (e.value > 0) AidRecordPackage(packageId: e.key, quantity: e.value),
     ];
-    if (_aidType == 'pakej' && selected.isEmpty) {
-      setState(() => _pkgError = true);
-      AppSnack.error(context, 'Pilih sekurang-kurangnya satu pakej.');
+    final amount = _parseMoney(_amountCtrl.text);
+    if (packages.isEmpty && _items.isEmpty && (amount ?? 0) <= 0) {
+      setState(() => _emptyError = true);
       return;
     }
 
-    final base = widget.record;
     final record = AidRecord(
-      id: base?.id ?? '',
+      id: _record?.id ?? '',
       activityId: activityId,
       recipientId: widget.recipient.id,
-      aidType: _aidType,
-      amountRm: _parseMoney(_amountCtrl.text),
+      // Jenis bantuan ditetapkan oleh DB (pakej / barang / tunai).
+      aidType: null,
+      amountRm: amount,
       householdSize: int.tryParse(_householdCtrl.text.trim()),
       monthlyIncomeRm: _parseMoney(_incomeCtrl.text),
       housing: _housing,
       tags: _tags.toList(),
       notes: _notesCtrl.text,
       givenAt: _givenAt,
-      packages: selected,
+      packages: packages,
+      items: [
+        for (final i in _items)
+          AidRecordItem(
+              itemId: i.id, itemName: i.name, unit: i.unit, quantity: i.qty),
+      ],
     );
 
-    final c = ref.read(aidActionControllerProvider.notifier);
-    final result = _isEdit
-        ? await c.update(record,
-            replacePackages: widget.record!.packages.isNotEmpty)
-        : await c.insert(record);
+    final result =
+        await ref.read(aidActionControllerProvider.notifier).save(record);
     if (!mounted) return;
     if (result != null) {
       _saved = true;
       AppSnack.success(
-          context, _isEdit ? 'Bantuan dikemas kini' : 'Sumbangan direkod');
-      Navigator.pop(context);
+          context, _isEdit ? 'Sumbangan dikemas kini' : 'Sumbangan disimpan');
+      Navigator.of(context).popUntil((r) => r.isFirst);
+      return;
+    }
+    final err = ref.read(aidActionControllerProvider).error;
+    if (err is DataException && err.message == kAidDuplicateMessage) {
+      await _duplicateDialog(activityId);
+    } else {
+      AppSnack.error(context, 'Gagal menyimpan. ${friendlyError(err)}');
+    }
+  }
+
+  /// Penerima baru sahaja menerima sumbangan (contoh dua peranti serentak).
+  Future<void> _duplicateDialog(String activityId) async {
+    final edit = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Penerima ini baru sahaja menerima sumbangan'),
+        content: const Text(
+            'Sumbangan lain sudah direkod untuk penerima ini dalam aktiviti ini.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Ubah sumbangan itu')),
+        ],
+      ),
+    );
+    if (edit != true || !mounted) return;
+    try {
+      final all = await ref
+          .read(aidRepositoryProvider)
+          .forRecipient(widget.recipient.id);
+      final existing = all.where((r) => r.activityId == activityId).firstOrNull;
+      if (!mounted) return;
+      if (existing == null) {
+        AppSnack.error(context, 'Sumbangan itu tidak dijumpai. Cuba lagi.');
+        return;
+      }
+      // Data skrin kekal; simpan seterusnya mengubah rekod sedia ada.
+      setState(() => _record = existing);
+    } catch (e) {
+      if (mounted) {
+        AppSnack.error(
+            context, 'Gagal memuatkan sumbangan. ${friendlyError(e)}');
+      }
+    }
+  }
+
+  Future<void> _delete() async {
+    final r = _record;
+    if (r == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Padam sumbangan?'),
+        content:
+            Text("Sumbangan kepada '${widget.recipient.name}' akan dipadam."),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(ctx).colorScheme.error,
+                foregroundColor: Theme.of(ctx).colorScheme.onError),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Padam'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final done =
+        await ref.read(aidActionControllerProvider.notifier).delete(r.id);
+    if (!mounted) return;
+    if (done) {
+      _saved = true;
+      AppSnack.success(context, 'Sumbangan dipadam');
+      Navigator.of(context).popUntil((x) => x.isFirst);
     } else {
       final err = ref.read(aidActionControllerProvider).error;
-      AppSnack.error(context, friendlyError(err));
+      AppSnack.error(context, 'Gagal memadam. ${friendlyError(err)}');
     }
   }
 
@@ -228,7 +345,7 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
     Activity? shown = current;
     if (_isEdit) {
       shown = activities.valueOrNull
-          ?.where((a) => a.id == widget.record!.activityId)
+          ?.where((a) => a.id == _record!.activityId)
           .firstOrNull;
     }
 
@@ -238,27 +355,18 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
     } else if (!_isEdit) {
       if (current == null) {
         blocker =
-            'Tiada aktiviti semasa. Minta admin menetapkan aktiviti semasa sebelum merekod bantuan.';
-      } else {
-        final history = ref.watch(aidHistoryProvider(widget.recipient.id));
-        final already =
-            history.valueOrNull?.any((r) => r.activityId == current.id) ??
-                false;
-        if (already) {
-          blocker =
-              '${widget.recipient.name} sudah menerima bantuan dalam ${current.name}. Seorang penerima hanya boleh menerima sekali bagi setiap aktiviti.';
-        }
+            'Tiada aktiviti semasa. Minta admin menetapkan aktiviti semasa.';
+      } else if (current.statusOn() != ActivityStatus.open) {
+        blocker = kAidActivityClosedMessage;
       }
     }
 
     final pkgActivityId = shown?.id;
-    final pkgAsync = (_aidType == 'pakej' && pkgActivityId != null)
-        ? ref.watch(packagesProvider(pkgActivityId))
-        : null;
-    final noPackages =
-        _aidType == 'pakej' && (pkgAsync?.valueOrNull?.isEmpty ?? false);
-
-    final canSave = !busy && blocker == null && shown != null && !noPackages;
+    final pkgAsync = pkgActivityId == null
+        ? null
+        : ref.watch(packagesProvider(pkgActivityId));
+    final canSave = !busy && blocker == null && shown != null;
+    final r = _record;
 
     return PopScope(
       canPop: _saved || !_dirty,
@@ -273,7 +381,15 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(_isEdit ? 'Ubah Bantuan' : 'Rekod Bantuan'),
+          title: Text(_isEdit ? 'Ubah sumbangan' : 'Beri sumbangan'),
+          actions: [
+            if (_isEdit)
+              IconButton(
+                tooltip: 'Padam sumbangan',
+                onPressed: busy ? null : _delete,
+                icon: const Icon(Icons.delete_outline),
+              ),
+          ],
         ),
         body: SafeArea(
           child: Column(
@@ -287,17 +403,27 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
                     padding: const EdgeInsets.all(AppSpace.lg),
                     child: Form(
                       key: _formKey,
-                      onChanged: () => setState(() {}),
+                      onChanged: () => setState(() => _emptyError = false),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           HeaderCard(
                             title: widget.recipient.name,
-                            subtitle: shown != null
-                                ? 'Aktiviti: ${shown.name}'
-                                : 'Aktiviti belum tersedia',
+                            subtitle: [
+                              if (widget.recipient.phoneNumber.isNotEmpty)
+                                widget.recipient.phoneNumber,
+                              shown != null
+                                  ? shown.name
+                                  : 'Aktiviti belum tersedia',
+                            ].join(' | '),
                             icon: Icons.volunteer_activism_outlined,
                           ),
+                          if (_isEdit) ...[
+                            const SizedBox(height: AppSpace.md),
+                            _InfoBanner(
+                                message:
+                                    'Sudah terima pada ${formatDateBm((r!.givenAt ?? _givenAt).toLocal())}. Anda sedang mengubah sumbangan sedia ada.'),
+                          ],
                           if (blocker != null) ...[
                             const SizedBox(height: AppSpace.md),
                             _BlockerBanner(message: blocker),
@@ -313,168 +439,73 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
                           ],
                           const SizedBox(height: AppSpace.xl),
                           const SectionTitle(
-                              title: 'Bantuan',
-                              icon: Icons.volunteer_activism_outlined),
+                              title: 'Pakej', icon: Icons.inventory_2_outlined),
                           const SizedBox(height: AppSpace.sm),
-                          DropdownButtonFormField<String>(
-                            initialValue: _aidType,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Jenis bantuan',
-                              prefixIcon: Icon(Icons.category_outlined),
-                            ),
-                            items: [
-                              for (final e in kAidTypes.entries)
-                                DropdownMenuItem(
-                                    value: e.key, child: Text(e.value)),
-                            ],
-                            onChanged: (v) => setState(() {
-                              _aidType = v;
-                              _pkgError = false;
+                          _PackageSection(
+                            async: pkgAsync,
+                            quantities: _pkgQty,
+                            onChanged: (id, q) => setState(() {
+                              _pkgQty[id] = q;
+                              _emptyError = false;
                             }),
+                            onRetry: () {
+                              if (pkgActivityId != null) {
+                                ref.invalidate(packagesProvider(pkgActivityId));
+                              }
+                            },
                           ),
-                          if (_aidType == 'pakej') ...[
-                            const SizedBox(height: AppSpace.md),
-                            _PackagePicker(
-                              async: pkgAsync,
-                              quantities: _pkgQty,
-                              showError: _pkgError,
-                              onChanged: (id, q) => setState(() {
-                                _pkgQty[id] = q;
-                                _pkgError = false;
-                              }),
-                              onRetry: () {
-                                if (pkgActivityId != null) {
-                                  ref.invalidate(
-                                      packagesProvider(pkgActivityId));
-                                }
-                              },
-                            ),
+                          if (_emptyError) ...[
+                            const SizedBox(height: AppSpace.sm),
+                            Text('Pilih pakej, tambah item atau isi jumlah RM',
+                                style:
+                                    TextStyle(color: theme.colorScheme.error)),
                           ],
-                          const SizedBox(height: AppSpace.md),
-                          TextFormField(
-                            controller: _amountCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(
-                                decimal: true),
-                            textInputAction: TextInputAction.next,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.allow(
-                                  RegExp(r'[0-9.,]')),
-                            ],
-                            onFieldSubmitted: (_) =>
-                                _householdFocus.requestFocus(),
-                            decoration: const InputDecoration(
-                              labelText: 'Jumlah (RM)',
-                              prefixIcon: Icon(Icons.payments_outlined),
-                            ),
-                            validator: _validateMoney,
-                          ),
-                          const SizedBox(height: AppSpace.md),
-                          InkWell(
-                            onTap: _pickDate,
-                            borderRadius: BorderRadius.circular(AppRadius.lg),
-                            child: InputDecorator(
-                              decoration: const InputDecoration(
-                                labelText: 'Tarikh bantuan',
-                                prefixIcon: Icon(Icons.event_outlined),
-                              ),
-                              child: Text(formatDateBm(_givenAt)),
-                            ),
-                          ),
                           const SizedBox(height: AppSpace.xl),
                           const SectionTitle(
-                              title: 'Maklumat Isi Rumah',
-                              icon: Icons.groups_outlined),
+                              title: 'Item',
+                              icon: Icons.shopping_basket_outlined),
                           const SizedBox(height: AppSpace.sm),
-                          TextFormField(
-                            controller: _householdCtrl,
-                            focusNode: _householdFocus,
-                            keyboardType: TextInputType.number,
-                            textInputAction: TextInputAction.next,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                              LengthLimitingTextInputFormatter(2),
-                            ],
-                            onFieldSubmitted: (_) =>
-                                _incomeFocus.requestFocus(),
-                            decoration: const InputDecoration(
-                              labelText: 'Bilangan isi rumah',
-                              prefixIcon: Icon(Icons.group_outlined),
-                            ),
-                            validator: _validateInt,
-                          ),
-                          const SizedBox(height: AppSpace.md),
-                          TextFormField(
-                            controller: _incomeCtrl,
-                            focusNode: _incomeFocus,
-                            keyboardType: const TextInputType.numberWithOptions(
-                                decimal: true),
-                            textInputAction: TextInputAction.next,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.allow(
-                                  RegExp(r'[0-9.,]')),
-                            ],
-                            onFieldSubmitted: (_) => _notesFocus.requestFocus(),
-                            decoration: const InputDecoration(
-                              labelText: 'Pendapatan bulanan (RM)',
-                              prefixIcon:
-                                  Icon(Icons.account_balance_wallet_outlined),
-                            ),
-                            validator: _validateMoney,
-                          ),
-                          const SizedBox(height: AppSpace.md),
-                          DropdownButtonFormField<String>(
-                            initialValue: _housing,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Jenis rumah',
-                              prefixIcon: Icon(Icons.home_outlined),
-                            ),
-                            items: [
-                              for (final e in kHousingTypes.entries)
-                                DropdownMenuItem(
-                                    value: e.key, child: Text(e.value)),
-                            ],
-                            onChanged: (v) => setState(() => _housing = v),
-                          ),
-                          const SizedBox(height: AppSpace.xl),
-                          const SectionTitle(
-                              title: 'Tag', icon: Icons.label_outline),
-                          const SizedBox(height: AppSpace.sm),
-                          Wrap(
-                            spacing: AppSpace.sm,
-                            runSpacing: AppSpace.sm,
-                            children: [
-                              for (final e in kAidTags.entries)
-                                FilterChip(
-                                  label: Text(e.value),
-                                  selected: _tags.contains(e.key),
-                                  onSelected: (on) => setState(() {
-                                    if (on) {
-                                      _tags.add(e.key);
-                                    } else {
-                                      _tags.remove(e.key);
-                                    }
-                                  }),
+                          for (final i in _items)
+                            Padding(
+                              padding:
+                                  const EdgeInsets.only(bottom: AppSpace.sm),
+                              child: AppCard(
+                                child: _StepRow(
+                                  title: i.name,
+                                  subtitle: i.unit,
+                                  stepper: _Stepper(
+                                    label: i.name,
+                                    value: i.qty,
+                                    min: 1,
+                                    onChanged: (q) => setState(() => i.qty = q),
+                                    onRemove: () =>
+                                        setState(() => _items.remove(i)),
+                                  ),
                                 ),
-                            ],
+                              ),
+                            ),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: _addItem,
+                              icon: const Icon(Icons.add),
+                              label: const Text('Tambah item'),
+                            ),
                           ),
                           const SizedBox(height: AppSpace.xl),
-                          const SectionTitle(
-                              title: 'Catatan', icon: Icons.notes_outlined),
-                          const SizedBox(height: AppSpace.sm),
-                          TextFormField(
-                            controller: _notesCtrl,
-                            // Teks BM: jangan biar autocorrect iOS/Android menukar perkataan.
-                            autocorrect: false,
-                            focusNode: _notesFocus,
-                            keyboardType: TextInputType.multiline,
-                            textInputAction: TextInputAction.newline,
-                            minLines: 2,
-                            maxLines: 5,
-                            decoration: const InputDecoration(
-                              labelText: 'Catatan (pilihan)',
-                              alignLabelWithHint: true,
+                          Card(
+                            clipBehavior: Clip.antiAlias,
+                            child: ExpansionTile(
+                              controller: _detailsCtrl,
+                              maintainState: true,
+                              initiallyExpanded: _isEdit && _hasDetails,
+                              shape: const Border(),
+                              collapsedShape: const Border(),
+                              leading: const Icon(Icons.tune),
+                              title: const Text('Butiran lain (pilihan)'),
+                              childrenPadding: const EdgeInsets.fromLTRB(
+                                  AppSpace.lg, 0, AppSpace.lg, AppSpace.lg),
+                              children: _detailFields(),
                             ),
                           ),
                         ],
@@ -500,9 +531,7 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.save_outlined),
-                      label: Text(busy
-                          ? 'Menyimpan...'
-                          : (_isEdit ? 'Simpan Perubahan' : 'Simpan Bantuan')),
+                      label: Text(busy ? 'Menyimpan...' : 'Simpan'),
                     ),
                   ),
                 ),
@@ -513,6 +542,124 @@ class _AidFormScreenState extends ConsumerState<AidFormScreen> {
       ),
     );
   }
+
+  List<Widget> _detailFields() => [
+        TextFormField(
+          controller: _amountCtrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          textInputAction: TextInputAction.next,
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+          ],
+          onFieldSubmitted: (_) => _householdFocus.requestFocus(),
+          decoration: const InputDecoration(
+            labelText: 'Jumlah (RM)',
+            prefixIcon: Icon(Icons.payments_outlined),
+          ),
+          validator: _validateMoney,
+        ),
+        const SizedBox(height: AppSpace.md),
+        InkWell(
+          onTap: _pickDate,
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          child: InputDecorator(
+            decoration: const InputDecoration(
+              labelText: 'Tarikh diberi',
+              prefixIcon: Icon(Icons.event_outlined),
+            ),
+            child: Text(formatDateBm(_givenAt)),
+          ),
+        ),
+        const SizedBox(height: AppSpace.md),
+        TextFormField(
+          controller: _householdCtrl,
+          focusNode: _householdFocus,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.next,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(2),
+          ],
+          onFieldSubmitted: (_) => _incomeFocus.requestFocus(),
+          decoration: const InputDecoration(
+            labelText: 'Bilangan isi rumah',
+            prefixIcon: Icon(Icons.group_outlined),
+          ),
+          validator: _validateInt,
+        ),
+        const SizedBox(height: AppSpace.md),
+        TextFormField(
+          controller: _incomeCtrl,
+          focusNode: _incomeFocus,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          textInputAction: TextInputAction.next,
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+          ],
+          onFieldSubmitted: (_) => _notesFocus.requestFocus(),
+          decoration: const InputDecoration(
+            labelText: 'Pendapatan bulanan (RM)',
+            prefixIcon: Icon(Icons.account_balance_wallet_outlined),
+          ),
+          validator: _validateMoney,
+        ),
+        const SizedBox(height: AppSpace.md),
+        DropdownButtonFormField<String>(
+          initialValue: _housing,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: 'Jenis rumah',
+            prefixIcon: Icon(Icons.home_outlined),
+          ),
+          items: [
+            for (final e in kHousingTypes.entries)
+              DropdownMenuItem(value: e.key, child: Text(e.value)),
+          ],
+          onChanged: (v) => setState(() => _housing = v),
+        ),
+        const SizedBox(height: AppSpace.md),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text('Tag', style: Theme.of(context).textTheme.titleSmall),
+        ),
+        const SizedBox(height: AppSpace.sm),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Wrap(
+            spacing: AppSpace.sm,
+            runSpacing: AppSpace.sm,
+            children: [
+              for (final e in kAidTags.entries)
+                FilterChip(
+                  label: Text(e.value),
+                  selected: _tags.contains(e.key),
+                  onSelected: (on) => setState(() {
+                    if (on) {
+                      _tags.add(e.key);
+                    } else {
+                      _tags.remove(e.key);
+                    }
+                  }),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpace.md),
+        TextFormField(
+          controller: _notesCtrl,
+          // Teks BM: jangan biar autocorrect iOS/Android menukar perkataan.
+          autocorrect: false,
+          focusNode: _notesFocus,
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
+          minLines: 2,
+          maxLines: 5,
+          decoration: const InputDecoration(
+            labelText: 'Catatan (pilihan)',
+            alignLabelWithHint: true,
+          ),
+        ),
+      ];
 }
 
 class _BlockerBanner extends StatelessWidget {
@@ -546,18 +693,44 @@ class _BlockerBanner extends StatelessWidget {
   }
 }
 
-/// Senarai pakej aktiviti dengan pembilang 0-20 dan isi pakej.
-class _PackagePicker extends StatelessWidget {
-  const _PackagePicker({
+class _InfoBanner extends StatelessWidget {
+  const _InfoBanner({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(AppSpace.md),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline, color: scheme.onPrimaryContainer),
+          const SizedBox(width: AppSpace.sm),
+          Expanded(
+            child: Text(message,
+                style: TextStyle(color: scheme.onPrimaryContainer)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Senarai pakej aktiviti dengan stepper (0 = tidak dipilih).
+class _PackageSection extends StatelessWidget {
+  const _PackageSection({
     required this.async,
     required this.quantities,
-    required this.showError,
     required this.onChanged,
     required this.onRetry,
   });
   final AsyncValue<List<AidPackage>>? async;
   final Map<String, int> quantities;
-  final bool showError;
   final void Function(String id, int qty) onChanged;
   final VoidCallback onRetry;
 
@@ -576,10 +749,9 @@ class _PackagePicker extends StatelessWidget {
     }
     final list = a.value ?? const <AidPackage>[];
     if (list.isEmpty) {
-      return const _BlockerBanner(
-        message:
-            'Aktiviti ini belum ada pakej. Minta admin menetapkan pakej dahulu.',
-      );
+      return Text('Aktiviti ini belum ada pakej',
+          style: theme.textTheme.bodyMedium
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant));
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -588,47 +760,84 @@ class _PackagePicker extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: AppSpace.sm),
             child: AppCard(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(p.name,
-                            style: theme.textTheme.titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w800)),
-                        if (p.items.isNotEmpty)
-                          Text(p.itemsSummary,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: AppSpace.sm),
-                  _Stepper(
-                    label: p.name,
-                    value: quantities[p.id] ?? 0,
-                    onChanged: (q) => onChanged(p.id, q),
-                  ),
-                ],
+              child: _StepRow(
+                title: p.name,
+                subtitle: p.items.isNotEmpty ? p.itemsSummary : null,
+                stepper: _Stepper(
+                  label: p.name,
+                  value: (quantities[p.id] ?? 0).toDouble(),
+                  min: 0,
+                  max: kMaxPackageQuantity.toDouble(),
+                  onChanged: (q) => onChanged(p.id, q.round()),
+                ),
               ),
             ),
           ),
-        if (showError)
-          Text('Pilih sekurang-kurangnya satu pakej.',
-              style: TextStyle(color: theme.colorScheme.error)),
+      ],
+    );
+  }
+}
+
+/// Baris nama + stepper. Teks besar: nama di atas, stepper di bawah.
+class _StepRow extends StatelessWidget {
+  const _StepRow({required this.title, this.subtitle, required this.stepper});
+  final String title;
+  final String? subtitle;
+  final Widget stepper;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final big = MediaQuery.textScalerOf(context).scale(14) > 14 * 1.15;
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title,
+            style: theme.textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w800)),
+        if (subtitle != null && subtitle!.isNotEmpty)
+          Text(subtitle!,
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      ],
+    );
+    if (big) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          text,
+          Align(alignment: Alignment.centerRight, child: stepper),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: text),
+        const SizedBox(width: AppSpace.sm),
+        stepper,
       ],
     );
   }
 }
 
 class _Stepper extends StatelessWidget {
-  const _Stepper(
-      {required this.label, required this.value, required this.onChanged});
+  const _Stepper({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    this.min = 0,
+    this.max = 9999,
+    this.onRemove,
+  });
   final String label;
-  final int value;
-  final ValueChanged<int> onChanged;
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+
+  /// Bila ada, ikon buang ditunjukkan (baris item).
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -637,22 +846,130 @@ class _Stepper extends StatelessWidget {
       children: [
         IconButton(
           tooltip: 'Kurangkan $label',
-          onPressed: value > 0 ? () => onChanged(value - 1) : null,
+          onPressed: value - 1 >= min ? () => onChanged(value - 1) : null,
           icon: const Icon(Icons.remove_circle_outline),
         ),
         SizedBox(
-          width: 28,
-          child: Text('$value',
+          width: 36,
+          child: Text(formatQty(value),
               textAlign: TextAlign.center,
               style: const TextStyle(fontWeight: FontWeight.w800)),
         ),
         IconButton(
           tooltip: 'Tambah $label',
-          onPressed:
-              value < kMaxPackageQuantity ? () => onChanged(value + 1) : null,
+          onPressed: value + 1 <= max ? () => onChanged(value + 1) : null,
           icon: const Icon(Icons.add_circle_outline),
         ),
+        if (onRemove != null)
+          IconButton(
+            tooltip: 'Buang $label',
+            onPressed: onRemove,
+            icon: const Icon(Icons.close),
+          ),
       ],
+    );
+  }
+}
+
+/// Bottom sheet katalog item: carian, ketik item = pilih (kuantiti 1).
+class _ItemSheet extends ConsumerStatefulWidget {
+  const _ItemSheet({required this.selectedIds});
+  final Set<String> selectedIds;
+
+  @override
+  ConsumerState<_ItemSheet> createState() => _ItemSheetState();
+}
+
+class _ItemSheetState extends ConsumerState<_ItemSheet> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final async = ref.watch(aidItemsProvider);
+    final theme = Theme.of(context);
+    final q = _ctrl.text.trim().toLowerCase();
+    return Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.7,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpace.lg, 0, AppSpace.lg, AppSpace.sm),
+              child: TextField(
+                controller: _ctrl,
+                autocorrect: false,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  hintText: 'Cari item...',
+                  prefixIcon: Icon(Icons.search),
+                ),
+              ),
+            ),
+            Expanded(
+              child: async.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (e, _) => Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Katalog tidak dapat dimuatkan.'),
+                      TextButton(
+                          onPressed: () => ref.invalidate(aidItemsProvider),
+                          child: const Text('Cuba lagi')),
+                    ],
+                  ),
+                ),
+                data: (all) {
+                  final active = all.where((i) => !i.isArchived).toList();
+                  if (active.isEmpty) {
+                    return const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(AppSpace.lg),
+                        child: Text(
+                            'Belum ada item. Minta admin tambah item dahulu.',
+                            textAlign: TextAlign.center),
+                      ),
+                    );
+                  }
+                  final list = active
+                      .where(
+                          (i) => q.isEmpty || i.name.toLowerCase().contains(q))
+                      .toList();
+                  if (list.isEmpty) {
+                    return const Center(child: Text('Tiada padanan'));
+                  }
+                  return ListView.builder(
+                    itemCount: list.length,
+                    itemBuilder: (_, n) {
+                      final i = list[n];
+                      final chosen = widget.selectedIds.contains(i.id);
+                      return ListTile(
+                        minVerticalPadding: 12,
+                        title: Text(i.name),
+                        subtitle: Text(i.unit),
+                        trailing: chosen
+                            ? Icon(Icons.check_circle,
+                                color: theme.colorScheme.primary)
+                            : null,
+                        onTap: () => Navigator.pop(context, i),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

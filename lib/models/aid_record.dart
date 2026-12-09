@@ -27,6 +27,38 @@ const Map<String, String> kAidTags = {
 
 const Object _unset = Object();
 
+/// Item terus dalam rekod (tanpa pakej). Nama dan unit ialah snapshot semasa diberi.
+class AidRecordItem {
+  final String itemId;
+  final String itemName;
+  final String unit;
+  final double quantity;
+
+  const AidRecordItem({
+    required this.itemId,
+    this.itemName = '',
+    this.unit = '',
+    required this.quantity,
+  });
+
+  factory AidRecordItem.fromMap(Map<String, dynamic> map) => AidRecordItem(
+        itemId: (map['item_id'] ?? '').toString(),
+        itemName: (map['item_name'] ?? '').toString(),
+        unit: (map['unit'] ?? '').toString(),
+        quantity: parseNum(map['quantity']) ?? 0,
+      );
+
+  /// Nama dan unit diambil DB daripada katalog; hanya id dan kuantiti dihantar.
+  Map<String, dynamic> toRpcMap() =>
+      {'item_id': dbId(itemId), 'quantity': quantity};
+
+  /// "beras 10 kg"
+  String get label => '$itemName ${formatQty(quantity)} $unit'.trim();
+
+  /// "beras x10 kg" untuk sejarah.
+  String describe() => label;
+}
+
 class AidRecord {
   final String id;
   final String activityId;
@@ -43,6 +75,9 @@ class AidRecord {
   /// Pakej yang diberi (jenis 'pakej'); disimpan melalui RPC set_aid_packages.
   final List<AidRecordPackage> packages;
 
+  /// Item terus (snapshot) yang diberi tanpa pakej.
+  final List<AidRecordItem> items;
+
   const AidRecord({
     this.id = '',
     required this.activityId,
@@ -56,6 +91,7 @@ class AidRecord {
     this.notes,
     this.givenAt,
     this.packages = const [],
+    this.items = const [],
   });
 
   factory AidRecord.fromMap(Map<String, dynamic> map) {
@@ -85,6 +121,11 @@ class AidRecord {
           for (final e in map['aid_record_packages'] as List)
             if (e is Map<String, dynamic>) AidRecordPackage.fromMap(e),
       ],
+      items: [
+        if (map['aid_record_items'] is List)
+          for (final e in map['aid_record_items'] as List)
+            if (e is Map<String, dynamic>) AidRecordItem.fromMap(e),
+      ]..sort((a, b) => a.itemName.compareTo(b.itemName)),
     );
   }
 
@@ -95,6 +136,12 @@ class AidRecord {
       return null;
     }
   }
+
+  /// Item terus dan pakej dalam satu baris sejarah: "Pakej A x2: ...; beras 10 kg".
+  String describe() => [
+        for (final p in packages) p.describe(),
+        for (final i in items) i.describe(),
+      ].join('; ');
 
   Map<String, dynamic> toInsertMap() => {
         'activity_id': dbId(activityId),
@@ -130,6 +177,7 @@ class AidRecord {
     Object? notes = _unset,
     Object? givenAt = _unset,
     List<AidRecordPackage>? packages,
+    List<AidRecordItem>? items,
   }) {
     return AidRecord(
       id: id ?? this.id,
@@ -149,6 +197,7 @@ class AidRecord {
       notes: identical(notes, _unset) ? this.notes : notes as String?,
       givenAt: identical(givenAt, _unset) ? this.givenAt : givenAt as DateTime?,
       packages: packages ?? this.packages,
+      items: items ?? this.items,
     );
   }
 }

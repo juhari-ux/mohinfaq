@@ -3,9 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/app_router.dart';
 import '../core/app_spacing.dart';
+import '../core/friendly_error.dart';
 import '../models/recipient.dart';
+import '../models/aid_record.dart';
+import '../providers/activity_providers.dart';
+import '../providers/aid_providers.dart';
 import '../providers/aid_status_providers.dart';
 import '../providers/recipient_providers.dart';
+import '../widgets/app_snack.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/recipient_card.dart';
 import '../widgets/skeleton.dart';
@@ -39,14 +44,45 @@ class _RecipientSearchScreenState extends ConsumerState<RecipientSearchScreen> {
     }).toList();
   }
 
-  void _newRecipient() =>
-      Navigator.pushReplacementNamed(context, AppRoutes.recipientNew);
+  bool _opening = false;
 
-  void _pick(Recipient r) => Navigator.pushReplacementNamed(
-        context,
-        AppRoutes.aid,
-        arguments: AidFormArgs(r),
-      );
+  /// Penerima baru: borang pulang [Recipient] (atau null jika dibatal).
+  Future<void> _newRecipient() async {
+    final text = _ctrl.text.trim();
+    final r = await Navigator.of(context).pushNamed<Recipient>(
+        AppRoutes.recipientNew,
+        arguments: text.isEmpty ? null : text);
+    if (r != null && mounted) await _open(r);
+  }
+
+  /// Satu pintu masuk: sudah terima -> mod ubah, jika tidak -> mod baru.
+  Future<void> _open(Recipient r) async {
+    if (_opening) return;
+    final received =
+        ref.read(currentAidRecipientIdsProvider).valueOrNull ?? const {};
+    AidRecord? existing;
+    if (received.contains(r.id)) {
+      setState(() => _opening = true);
+      try {
+        final activity = await ref.read(currentActivityProvider.future);
+        final history =
+            await ref.read(aidRepositoryProvider).forRecipient(r.id);
+        existing =
+            history.where((x) => x.activityId == activity?.id).firstOrNull;
+      } catch (e) {
+        if (mounted) {
+          setState(() => _opening = false);
+          AppSnack.error(
+              context, 'Gagal memuatkan sumbangan. ${friendlyError(e)}');
+        }
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _opening = false);
+    }
+    await Navigator.of(context)
+        .pushNamed(AppRoutes.aid, arguments: AidFormArgs(r, record: existing));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +92,7 @@ class _RecipientSearchScreenState extends ConsumerState<RecipientSearchScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Cari Penerima')),
+      appBar: AppBar(title: const Text('Pilih penerima')),
       body: SafeArea(
         child: Column(
           children: [
@@ -95,29 +131,59 @@ class _RecipientSearchScreenState extends ConsumerState<RecipientSearchScreen> {
                   onRetry: () => ref.invalidate(recipientListProvider),
                 ),
                 data: (all) {
-                  final list = _filter(all);
+                  var list = _filter(all);
+                  if (_ctrl.text.trim().isEmpty) {
+                    // Yang belum terima dahulu; yang sudah terima di bawah.
+                    list = [
+                      ...list.where((r) => !received.contains(r.id)),
+                      ...list.where((r) => received.contains(r.id)),
+                    ];
+                  }
                   if (list.isEmpty) {
+                    final q = _ctrl.text.trim();
                     return EmptyState(
                       title:
                           all.isEmpty ? 'Belum ada penerima' : 'Tiada padanan',
                       subtitle: all.isEmpty
                           ? 'Mulakan dengan menambah penerima baru.'
-                          : 'Tiada penerima sepadan dengan "${_ctrl.text.trim()}". Anda boleh menambah penerima baru.',
+                          : 'Tiada penerima sepadan dengan "$q".',
+                      action: q.isEmpty
+                          ? null
+                          : FilledButton.tonal(
+                              onPressed: _newRecipient,
+                              child: Text("Tambah '$q' sebagai penerima baru",
+                                  textAlign: TextAlign.center),
+                            ),
                     );
                   }
-                  return ListView.separated(
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: const EdgeInsets.fromLTRB(
-                        AppSpace.lg, AppSpace.sm, AppSpace.lg, AppSpace.lg),
-                    itemCount: list.length,
-                    separatorBuilder: (_, __) =>
-                        const SizedBox(height: AppSpace.sm),
-                    itemBuilder: (_, i) => RecipientCard(
-                      recipient: list[i],
-                      receivedCurrent: received.contains(list[i].id),
-                      onTap: () => _pick(list[i]),
-                    ),
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: AppSpace.lg),
+                        child: Text('${list.length} penerima',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant)),
+                      ),
+                      Expanded(
+                        child: ListView.separated(
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          padding: const EdgeInsets.fromLTRB(AppSpace.lg,
+                              AppSpace.sm, AppSpace.lg, AppSpace.lg),
+                          itemCount: list.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(height: AppSpace.sm),
+                          itemBuilder: (_, i) => RecipientCard(
+                            recipient: list[i],
+                            receivedCurrent: received.contains(list[i].id),
+                            editHint: true,
+                            onTap: () => _open(list[i]),
+                          ),
+                        ),
+                      ),
+                    ],
                   );
                 },
               ),
@@ -130,7 +196,7 @@ class _RecipientSearchScreenState extends ConsumerState<RecipientSearchScreen> {
                 child: SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: _newRecipient,
+                    onPressed: _opening ? null : _newRecipient,
                     icon: const Icon(Icons.person_add_alt_1_outlined),
                     label: const Text('Penerima baru'),
                   ),

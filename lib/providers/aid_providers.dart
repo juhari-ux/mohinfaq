@@ -14,6 +14,12 @@ import 'recipient_providers.dart' show supabaseClientProvider;
 const String kAidDuplicateMessage =
     'Penerima ini sudah menerima bantuan dalam aktiviti ini.';
 
+const String kAidActivityClosedMessage =
+    'Aktiviti ini tidak sedang berjalan. Sumbangan baharu tidak boleh direkod di luar tarikh aktiviti. Minta admin ubah tarikh aktiviti.';
+
+bool _isClosedActivity(PostgrestException e) =>
+    e.message.contains('tidak sedang berjalan');
+
 DataException _aidError(PostgrestException e) {
   switch (e.code) {
     case '23505':
@@ -21,10 +27,12 @@ DataException _aidError(PostgrestException e) {
     case '42501':
       return const DataException('Anda tiada kebenaran untuk tindakan ini.');
     case '23514':
-      return const DataException(
-          'Pakej mesti dari aktiviti yang sama dengan rekod bantuan.');
+      return DataException(_isClosedActivity(e)
+          ? kAidActivityClosedMessage
+          : 'Pakej atau item yang dipilih tidak sah (aktiviti lain atau sudah diarkib).');
     case '23503':
-      return const DataException('Pakej yang dipilih tidak lagi wujud.');
+      return const DataException(
+          'Pakej atau item yang dipilih tidak lagi wujud.');
     default:
       return const DataException(
           'Operasi rekod bantuan gagal. Sila cuba lagi.');
@@ -34,7 +42,7 @@ DataException _aidError(PostgrestException e) {
 /// Rekod bantuan bersama pakej (dan isinya) yang diberi.
 /// Isi pakej dibaca dari snapshot (aid_record_package_items), bukan isi semasa.
 const String kAidRecordSelect =
-    '*, aid_record_packages(package_id, quantity, aid_packages(id, activity_id, name), aid_record_package_items(item_id, item_name, unit, quantity))';
+    '*, aid_record_packages(package_id, quantity, aid_packages(id, activity_id, name), aid_record_package_items(item_id, item_name, unit, quantity)), aid_record_items(item_id, item_name, unit, quantity)';
 
 /// Satu sumbangan dalam senarai terkini sesebuah aktiviti.
 class ActivityContribution {
@@ -70,7 +78,8 @@ class AidRepository {
       {int limit = 20}) async {
     final res = await _client
         .from(AppConstants.tableAidRecords)
-        .select('*, recipients(name)')
+        .select(
+            '*, recipients(name), aid_record_packages(package_id, quantity, aid_packages(id, activity_id, name)), aid_record_items(item_id, item_name, unit, quantity)')
         .eq('activity_id', dbId(activityId))
         .order('given_at', ascending: false)
         .order('id', ascending: false)
@@ -129,57 +138,24 @@ class AidRepository {
     }
   }
 
-  /// Simpan rekod. Jika jenis 'pakej', pakej disimpan selepas insert; kalau
-  /// langkah pakej gagal, rekod yang baru dicipta dibuang supaya tidak
-  /// tinggal rekod tanpa pakej.
-  Future<AidRecord> insert(AidRecord record) async {
-    final AidRecord created;
+  /// Cipta (id kosong) atau ubah rekod, lengkap dengan pakej dan item terus,
+  /// dalam satu transaksi melalui RPC `save_aid_record`. DB menetapkan aid_type.
+  /// Pulang rekod input dengan id daripada DB.
+  Future<AidRecord> save(AidRecord record) async {
+    final isNew = record.id.isEmpty;
     try {
-      final res = await _client
-          .from(AppConstants.tableAidRecords)
-          .insert(record.toInsertMap())
-          .select('*')
-          .single();
-      created = AidRecord.fromMap(res);
+      final res = await _client.rpc(AppConstants.rpcSaveAidRecord, params: {
+        'p_record_id': isNew ? null : dbId(record.id),
+        'p_record': isNew ? record.toInsertMap() : record.toUpdateMap(),
+        'p_packages': [for (final p in record.packages) p.toRpcMap()],
+        'p_items': [for (final i in record.items) i.toRpcMap()],
+      });
+      final id = parseInt(res);
+      if (id == null) throw const DataException('Balasan simpan tidak sah.');
+      return record.copyWith(id: id.toString());
     } on PostgrestException catch (e) {
       throw _aidError(e);
     }
-    if (record.aidType != 'pakej') return created;
-    try {
-      await setPackages(created.id, record.packages);
-    } catch (_) {
-      try {
-        await _client
-            .from(AppConstants.tableAidRecords)
-            .delete()
-            .eq('id', dbId(created.id));
-      } catch (_) {}
-      rethrow;
-    }
-    return created.copyWith(packages: record.packages);
-  }
-
-  /// [replacePackages]: paksa panggil RPC walaupun jenis bukan 'pakej'
-  /// (untuk membuang pakej lama bila jenis ditukar).
-  Future<AidRecord> update(AidRecord record,
-      {bool replacePackages = false}) async {
-    final AidRecord updated;
-    try {
-      final res = await _client
-          .from(AppConstants.tableAidRecords)
-          .update(record.toUpdateMap())
-          .eq('id', dbId(record.id))
-          .select('*')
-          .single();
-      updated = AidRecord.fromMap(res);
-    } on PostgrestException catch (e) {
-      throw _aidError(e);
-    }
-    final isPackage = record.aidType == 'pakej';
-    if (isPackage || replacePackages) {
-      await setPackages(updated.id, isPackage ? record.packages : const []);
-    }
-    return updated.copyWith(packages: isPackage ? record.packages : const []);
   }
 
   Future<void> delete(String id) async {
@@ -244,26 +220,11 @@ class AidActionController extends StateNotifier<AsyncValue<void>> {
     _ref.invalidate(packageCountsProvider);
   }
 
-  Future<AidRecord?> insert(AidRecord record) async {
+  /// Cipta atau ubah (ikut [AidRecord.id]); null jika gagal (ralat dalam state).
+  Future<AidRecord?> save(AidRecord record) async {
     state = const AsyncLoading();
     try {
-      final r = await _ref.read(aidRepositoryProvider).insert(record);
-      _invalidateAll();
-      state = const AsyncData(null);
-      return r;
-    } catch (e, st) {
-      state = AsyncError(e, st);
-      return null;
-    }
-  }
-
-  Future<AidRecord?> update(AidRecord record,
-      {bool replacePackages = false}) async {
-    state = const AsyncLoading();
-    try {
-      final r = await _ref
-          .read(aidRepositoryProvider)
-          .update(record, replacePackages: replacePackages);
+      final r = await _ref.read(aidRepositoryProvider).save(record);
       _invalidateAll();
       state = const AsyncData(null);
       return r;

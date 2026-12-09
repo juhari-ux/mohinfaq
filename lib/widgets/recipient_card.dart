@@ -13,6 +13,7 @@ class RecipientCard extends StatelessWidget {
     required this.onTap,
     this.aidCount = 0,
     this.receivedCurrent = false,
+    this.editHint = false,
   });
   final Recipient recipient;
   final VoidCallback onTap;
@@ -22,6 +23,9 @@ class RecipientCard extends StatelessWidget {
 
   /// Sudah menerima bantuan dalam aktiviti semasa.
   final bool receivedCurrent;
+
+  /// Baris kedua "Ketik untuk ubah" di bawah lencana (aliran beri sumbangan).
+  final bool editHint;
 
   @override
   Widget build(BuildContext context) {
@@ -110,6 +114,10 @@ class RecipientCard extends StatelessWidget {
                   if (receivedCurrent) ...[
                     const SizedBox(height: AppSpace.sm),
                     const ReceivedTag(),
+                    if (editHint)
+                      Text('Ketik untuk ubah',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant)),
                   ],
                 ],
               ),

@@ -118,10 +118,11 @@ void main() {
   testWidgets('editor nampak 3 tab dan mula di Sumbangan', (tester) async {
     await _pump(tester, 'editor');
     expect(_tabLabels(tester), ['Sumbangan', 'Penerima', 'Laporan']);
-    expect(find.text('Tiada aktiviti semasa'), findsOneWidget);
-    // Tiada aktiviti semasa: butang rekod dilumpuhkan.
+    expect(find.text('Tiada aktiviti semasa'),
+        findsNWidgets(2)); // kad + sebab butang
+    // Tiada aktiviti semasa: butang Beri sumbangan dilumpuhkan.
     final btn = tester.widget<FilledButton>(find.ancestor(
-        of: find.text('Rekod sumbangan'), matching: find.byType(FilledButton)));
+        of: find.text('Beri sumbangan'), matching: find.byType(FilledButton)));
     expect(btn.onPressed, isNull);
   });
 

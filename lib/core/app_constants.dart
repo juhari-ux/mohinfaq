@@ -9,4 +9,6 @@ class AppConstants {
   static const tableAidPackages = 'aid_packages';
   static const tableAidItems = 'aid_items';
   static const tableAidPackageItems = 'aid_package_items';
+  static const tableAidRecordItems = 'aid_record_items';
+  static const rpcSaveAidRecord = 'save_aid_record';
 }

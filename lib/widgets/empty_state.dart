@@ -6,11 +6,15 @@ class EmptyState extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.onRetry,
+    this.action,
   });
 
   final String title;
   final String subtitle;
   final VoidCallback? onRetry;
+
+  /// Butang tambahan di bawah teks (contoh "Tambah penerima baru").
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -32,6 +36,10 @@ class EmptyState extends StatelessWidget {
                 icon: const Icon(Icons.refresh),
                 label: const Text('Cuba lagi'),
               ),
+            ],
+            if (action != null) ...[
+              const SizedBox(height: 16),
+              action!,
             ],
           ],
         ),

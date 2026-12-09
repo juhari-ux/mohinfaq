@@ -8,6 +8,17 @@ String? _dateOnly(DateTime? d) => d == null
 
 const Object _unset = Object();
 
+/// Keadaan aktiviti untuk butang "Beri sumbangan".
+enum ActivityStatus { open, notStarted, ended, none }
+
+/// Tarikh hari ini di Malaysia (UTC+8, tiada DST) sebagai tarikh sahaja.
+DateTime malaysiaToday([DateTime? now]) {
+  final m = (now ?? DateTime.now()).toUtc().add(const Duration(hours: 8));
+  return DateTime(m.year, m.month, m.day);
+}
+
+int _ymd(DateTime d) => d.year * 10000 + d.month * 100 + d.day;
+
 class Activity {
   final String id;
   final String name;
@@ -44,6 +55,17 @@ class Activity {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Status ikut tarikh [today] (lalai: hari ini waktu Malaysia).
+  /// ends_on inklusif; ends_on kosong = terbuka; starts_on kosong = tiada had mula.
+  ActivityStatus statusOn([DateTime? today]) {
+    final t = _ymd(today ?? malaysiaToday());
+    if (startsOn != null && t < _ymd(startsOn!)) {
+      return ActivityStatus.notStarted;
+    }
+    if (endsOn != null && t > _ymd(endsOn!)) return ActivityStatus.ended;
+    return ActivityStatus.open;
   }
 
   /// is_current tidak dihantar: guna RPC set_current_activity.

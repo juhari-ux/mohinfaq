@@ -281,16 +281,6 @@ void main() {
   });
 
   group('AidRepository + pakej', () {
-    const rec = AidRecord(
-      activityId: '2',
-      recipientId: '7',
-      aidType: 'pakej',
-      packages: [
-        AidRecordPackage(packageId: '3', quantity: 2),
-        AidRecordPackage(packageId: '4', quantity: 1),
-      ],
-    );
-
     test('forRecipient: select termasuk pakej dan describe()', () async {
       final repo = aidRepo((_) => jsonResp([
             {
@@ -329,58 +319,6 @@ void main() {
       expect(sel, isNot(contains('aid_package_items')));
       expect(list.single.packages.single.describe(),
           'Pakej A x2: beras 10 kg, minyak masak 1 liter');
-    });
-
-    test('insert pakej: POST rekod kemudian rpc set_aid_packages', () async {
-      final repo = aidRepo((s) => s.url.path.contains('/rpc/')
-          ? jsonResp(null, 204)
-          : jsonResp(aidRow(55), 201));
-      final r = await repo.insert(rec);
-      expect(fake.sent.length, 2);
-      expect(fake.sent[0].url.path, '/rest/v1/aid_records');
-      final rpc = fake.sent[1];
-      expect(rpc.url.path, '/rest/v1/rpc/set_aid_packages');
-      expect(rpc.json, {
-        'p_aid_record_id': 55,
-        'p_packages': [
-          {'package_id': 3, 'quantity': 2},
-          {'package_id': 4, 'quantity': 1},
-        ],
-      });
-      expect(r.packages.length, 2);
-    });
-
-    test('insert pakej: rpc gagal -> rekod dibuang dan ralat dilontar',
-        () async {
-      final repo = aidRepo((s) {
-        if (s.url.path.contains('/rpc/')) return jsonResp(rpcErr, 403);
-        if (s.method == 'DELETE') return jsonResp([]);
-        return jsonResp(aidRow(55), 201);
-      });
-      await expectLater(repo.insert(rec), throwsA(isA<Exception>()));
-      final del = fake.sent.last;
-      expect(del.method, 'DELETE');
-      expect(del.url.queryParameters['id'], 'eq.55');
-    });
-
-    test('insert bukan pakej: tiada panggilan rpc', () async {
-      final repo = aidRepo((_) => jsonResp(aidRow(56), 201));
-      await repo.insert(
-          const AidRecord(activityId: '2', recipientId: '7', aidType: 'tunai'));
-      expect(fake.sent.single.url.path, '/rest/v1/aid_records');
-    });
-
-    test('update: tukar daripada pakej -> rpc dengan senarai kosong', () async {
-      final repo = aidRepo((s) => s.url.path.contains('/rpc/')
-          ? jsonResp(null, 204)
-          : jsonResp(aidRow(5)));
-      await repo.update(
-        const AidRecord(
-            id: '5', activityId: '2', recipientId: '7', aidType: 'tunai'),
-        replacePackages: true,
-      );
-      expect(fake.sent.last.url.path, '/rest/v1/rpc/set_aid_packages');
-      expect(fake.sent.last.json, {'p_aid_record_id': 5, 'p_packages': []});
     });
   });
 

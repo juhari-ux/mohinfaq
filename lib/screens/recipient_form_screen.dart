@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
-import '../core/app_router.dart';
 import '../core/app_spacing.dart';
 import '../core/duplicate_check.dart';
 import '../core/friendly_error.dart';
@@ -17,8 +16,11 @@ import '../widgets/section_widgets.dart';
 /// Borang penerima: Penerima baru (initial == null) atau Ubah. Selepas simpan
 /// penerima baru, terus ke borang bantuan.
 class RecipientFormScreen extends ConsumerStatefulWidget {
-  const RecipientFormScreen({super.key, this.initial});
+  const RecipientFormScreen({super.key, this.initial, this.prefill});
   final Recipient? initial;
+
+  /// Teks carian untuk diisi awal (nama, atau telefon jika semua digit).
+  final String? prefill;
 
   @override
   ConsumerState<RecipientFormScreen> createState() =>
@@ -47,8 +49,12 @@ class _RecipientFormScreenState extends ConsumerState<RecipientFormScreen> {
   void initState() {
     super.initState();
     final i = widget.initial;
-    _nameCtrl = TextEditingController(text: i?.name ?? '');
-    _phoneCtrl = TextEditingController(text: i?.phoneNumber ?? '');
+    final pre = widget.prefill?.trim() ?? '';
+    final preIsPhone = RegExp(r'^[0-9+\s\-]+$').hasMatch(pre);
+    _nameCtrl = TextEditingController(
+        text: i?.name ?? (pre.isNotEmpty && !preIsPhone ? pre : ''));
+    _phoneCtrl =
+        TextEditingController(text: i?.phoneNumber ?? (preIsPhone ? pre : ''));
     _addressCtrl = TextEditingController(text: i?.address ?? '');
     _lat = i?.latitude;
     _lng = i?.longitude;
@@ -153,8 +159,7 @@ class _RecipientFormScreenState extends ConsumerState<RecipientFormScreen> {
       if (existing == _cancelSave) return;
       if (existing is Recipient) {
         _saved = true;
-        Navigator.pushReplacementNamed(context, AppRoutes.aid,
-            arguments: AidFormArgs(existing));
+        Navigator.pop(context, existing);
         return;
       }
     }
@@ -185,9 +190,8 @@ class _RecipientFormScreenState extends ConsumerState<RecipientFormScreen> {
         AppSnack.success(context, 'Berjaya dikemas kini');
         Navigator.pop(context);
       } else {
-        AppSnack.success(context, 'Penerima disimpan. Sila rekod bantuan.');
-        Navigator.pushReplacementNamed(context, AppRoutes.aid,
-            arguments: AidFormArgs(result));
+        AppSnack.success(context, 'Penerima disimpan');
+        Navigator.pop(context, result);
       }
     } else {
       final err = ref.read(recipientActionControllerProvider).error;
@@ -333,7 +337,7 @@ class _RecipientFormScreenState extends ConsumerState<RecipientFormScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(_isEdit ? 'Ubah Penerima' : 'Penerima Baru'),
+          title: Text(_isEdit ? 'Ubah Penerima' : 'Penerima baru'),
           actions: [
             if (_isEdit)
               IconButton(

@@ -131,3 +131,11 @@ final activityActionControllerProvider =
     StateNotifierProvider<ActivityActionController, AsyncValue<void>>((ref) {
   return ActivityActionController(ref);
 });
+
+/// Status aktiviti semasa untuk butang sumbangan (`none` jika tiada aktiviti
+/// semasa). Menunggu data dimuat; ralat dilontar semula.
+final currentActivityStatusProvider =
+    FutureProvider<ActivityStatus>((ref) async {
+  final a = await ref.watch(currentActivityProvider.future);
+  return a == null ? ActivityStatus.none : a.statusOn();
+});

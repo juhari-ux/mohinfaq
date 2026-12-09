@@ -14,7 +14,7 @@ import '../screens/main_shell.dart';
 
 class AppRoutes {
   static const list = '/';
-  static const add = '/add'; // Cari penerima
+  static const add = '/add'; // Pilih penerima
   static const map = '/map';
   static const edit = '/edit'; // Ubah penerima
   static const recipientNew = '/recipient/new';
@@ -40,8 +40,11 @@ class AppRouter {
         return MaterialPageRoute(
             builder: (_) => const AuthGuard(child: RecipientSearchScreen()));
       case AppRoutes.recipientNew:
-        return MaterialPageRoute(
-            builder: (_) => const AuthGuard(child: RecipientFormScreen()));
+        final prefill = settings.arguments;
+        return MaterialPageRoute<Recipient>(
+            builder: (_) => AuthGuard(
+                child: RecipientFormScreen(
+                    prefill: prefill is String ? prefill : null)));
       case AppRoutes.map:
         // Alias pautan lama: pilih tab Laporan.
         return MaterialPageRoute(

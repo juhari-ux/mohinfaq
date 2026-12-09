@@ -12,13 +12,14 @@ import '../providers/aid_providers.dart';
 import '../providers/aid_status_providers.dart';
 import '../providers/navigation_providers.dart';
 import '../providers/recipient_providers.dart';
+import '../screens/activity_form_screen.dart';
 import '../widgets/account_menu.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/section_widgets.dart';
 import '../widgets/skeleton.dart';
 
 /// Tab Sumbangan (editor, admin): aktiviti semasa, kad angka, butang
-/// "Rekod sumbangan" dan sumbangan terkini dalam aktiviti semasa.
+/// "Beri sumbangan" dan sumbangan terkini dalam aktiviti semasa.
 class HomeTabScreen extends ConsumerWidget {
   const HomeTabScreen({super.key});
 
@@ -66,26 +67,8 @@ class HomeTabScreen extends ConsumerWidget {
                 const _StatsRow(),
                 const SizedBox(height: AppSpace.lg),
               ],
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: activity == null
-                      ? null
-                      : () => Navigator.of(context).pushNamed(AppRoutes.add),
-                  icon: const Icon(Icons.volunteer_activism),
-                  label: const Text('Rekod sumbangan'),
-                ),
-              ),
-              if (activity == null) ...[
-                const SizedBox(height: AppSpace.sm),
-                Text(
-                  isAdmin
-                      ? 'Tetapkan aktiviti semasa dalam tab Aktiviti.'
-                      : 'Minta admin tetapkan aktiviti semasa.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant),
-                ),
-              ] else ...[
+              _GiveButton(activity: activity, isAdmin: isAdmin),
+              if (activity != null) ...[
                 const SizedBox(height: AppSpace.xl),
                 const SectionTitle(
                     title: 'Sumbangan terkini', icon: Icons.history),
@@ -96,6 +79,83 @@ class HomeTabScreen extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Butang utama "Beri sumbangan": aktif hanya bila aktiviti sedang berjalan.
+/// Bila kelabu, sebab ditulis di bawah (dan dibaca oleh pembaca skrin).
+class _GiveButton extends ConsumerWidget {
+  const _GiveButton({required this.activity, required this.isAdmin});
+  final Activity? activity;
+  final bool isAdmin;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final a = activity;
+    final status = a?.statusOn() ?? ActivityStatus.none;
+    final open = status == ActivityStatus.open;
+    final reason = switch (status) {
+      ActivityStatus.none => 'Tiada aktiviti semasa',
+      ActivityStatus.notStarted =>
+        'Aktiviti belum bermula. Bermula ${formatDateBm(a!.startsOn)}',
+      ActivityStatus.ended =>
+        'Aktiviti sudah tamat pada ${formatDateBm(a!.endsOn)}',
+      ActivityStatus.open => null,
+    };
+    final muted = theme.colorScheme.onSurfaceVariant;
+
+    final button = SizedBox(
+      width: double.infinity,
+      height: 64,
+      child: FilledButton.icon(
+        onPressed:
+            open ? () => Navigator.of(context).pushNamed(AppRoutes.add) : null,
+        icon: const Icon(Icons.volunteer_activism),
+        label: const Text('Beri sumbangan'),
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(64),
+          textStyle: theme.textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w800),
+        ),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        open
+            ? button
+            : Semantics(
+                label: 'Beri sumbangan. Tidak tersedia. $reason',
+                excludeSemantics: true,
+                child: button),
+        if (reason != null) ...[
+          const SizedBox(height: AppSpace.sm),
+          Text(reason,
+              style: theme.textTheme.bodySmall?.copyWith(color: muted)),
+          if (status == ActivityStatus.none)
+            if (isAdmin)
+              Text('Tetapkan aktiviti semasa dalam tab Aktiviti.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: muted))
+            else
+              Text('Minta admin tetapkan aktiviti semasa.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: muted))
+          else if (isAdmin)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => ActivityFormScreen(initial: a))),
+                child: const Text('Ubah tarikh aktiviti'),
+              ),
+            )
+          else
+            Text('Minta admin ubah tarikh aktiviti',
+                style: theme.textTheme.bodySmall?.copyWith(color: muted)),
+        ],
+      ],
     );
   }
 }
@@ -203,10 +263,11 @@ class _StatsRow extends ConsumerWidget {
 }
 
 String _describe(AidRecord r) {
-  if (r.packages.isNotEmpty) {
-    return r.packages
-        .map((p) => '${p.package?.name ?? 'Pakej'} x${p.quantity}')
-        .join(', ');
+  if (r.packages.isNotEmpty || r.items.isNotEmpty) {
+    return [
+      ...r.packages.map((p) => '${p.package?.name ?? 'Pakej'} x${p.quantity}'),
+      ...r.items.map((i) => i.label),
+    ].join(', ');
   }
   final type = kAidTypes[r.aidType] ?? 'Sumbangan';
   final amount = r.amountRm;
