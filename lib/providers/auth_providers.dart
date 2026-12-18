@@ -1,13 +1,26 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Sesi semasa (null jika belum login). Dikemas kini bila status auth berubah.
-final authSessionProvider = StreamProvider<Session?>((ref) async* {
+///
+/// Supabase menghantar ralat ke strim auth (cth. refresh token tidak sah
+/// semasa app dibuka). `await for` berhenti pada ralat pertama, dan selepas
+/// itu log masuk tidak lagi dikesan. Jadi ralat ditukar kepada sesi semasa.
+final authSessionProvider = StreamProvider<Session?>((ref) {
   final auth = Supabase.instance.client.auth;
-  yield auth.currentSession;
-  await for (final change in auth.onAuthStateChange) {
-    yield change.session;
-  }
+  final controller = StreamController<Session?>();
+  controller.add(auth.currentSession);
+  final sub = auth.onAuthStateChange.listen(
+    (change) => controller.add(change.session),
+    onError: (Object _) => controller.add(auth.currentSession),
+  );
+  ref.onDispose(() {
+    sub.cancel();
+    controller.close();
+  });
+  return controller.stream;
 });
 
 final isLoggedInProvider = Provider<bool>((ref) {
