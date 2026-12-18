@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/auth_providers.dart';
 import '../widgets/brand_header.dart';
+import 'forgot_password_screen.dart';
 import 'register_screen.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -43,6 +44,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _busy = false;
       _error = err;
     });
+  }
+
+  Future<void> _openForgotPassword() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ForgotPasswordScreen(initialEmail: _emailCtrl.text),
+      ),
+    );
+    // Kod yang sah membuka sesi. Dalam AuthGuard skrin ini sudah diganti
+    // (tidak lagi mounted); dalam laluan login sendiri, tutup laluan itu.
+    if (!mounted || !ref.read(isLoggedInProvider)) return;
+    final nav = Navigator.of(context);
+    if (nav.canPop()) nav.pop();
   }
 
   @override
@@ -102,6 +116,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                         validator: (v) =>
                             (v ?? '').isEmpty ? 'Kata laluan diperlukan' : null,
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: _busy ? null : _openForgotPassword,
+                          child: const Text('Lupa kata laluan?'),
+                        ),
                       ),
                       if (_error != null) ...[
                         const SizedBox(height: 12),

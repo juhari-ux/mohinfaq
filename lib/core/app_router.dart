@@ -113,7 +113,14 @@ class _LoginRoute extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.listen<bool>(isLoggedInProvider, (prev, next) {
-      if (next && Navigator.of(context).canPop()) Navigator.of(context).pop();
+      // Hanya bila laluan ini di atas: kod lupa kata laluan membuka sesi
+      // semasa skrin set semula masih terbuka, dan pop() akan menutup skrin
+      // itu sebelum kata laluan baharu disimpan. Skrin login menutup laluan
+      // ini selepas skrin set semula selesai.
+      final isTop = ModalRoute.of(context)?.isCurrent ?? true;
+      if (next && isTop && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
     });
     return const LoginScreen();
   }

@@ -75,6 +75,64 @@ class AuthService {
     }
   }
 
+  /// Hantar kod set semula kata laluan ke e-mel. Supabase tidak memberitahu
+  /// sama ada e-mel berdaftar (elak pendedahan akaun), jadi berjaya di sini
+  /// tidak bermakna akaun wujud. Pulangkan null jika berjaya, atau mesej BM.
+  Future<String?> sendPasswordReset(String email) async {
+    try {
+      await _auth.resetPasswordForEmail(email.trim());
+      return null;
+    } on AuthException catch (e) {
+      if (e.code == 'over_email_send_rate_limit' ||
+          e.code == 'over_request_rate_limit' ||
+          e.statusCode == '429') {
+        return 'Terlalu banyak permintaan. Sila tunggu seminit dan cuba lagi.';
+      }
+      if (e.code == 'email_address_invalid') return 'Alamat e-mel tidak sah.';
+      return 'Kod gagal dihantar. Sila cuba lagi.';
+    } catch (_) {
+      return 'Tiada sambungan internet. Sila cuba lagi.';
+    }
+  }
+
+  /// Sahkan kod dari e-mel. Jika sah, Supabase membuka sesi pemulihan
+  /// (pengguna kini log masuk) supaya kata laluan boleh ditukar.
+  Future<String?> verifyResetCode(String email, String code) async {
+    try {
+      await _auth.verifyOTP(
+        email: email.trim(),
+        token: code.trim(),
+        type: OtpType.recovery,
+      );
+      return null;
+    } on AuthException catch (e) {
+      if (e.statusCode == '429' || e.code == 'over_request_rate_limit') {
+        return 'Terlalu banyak cubaan. Sila tunggu seminit dan cuba lagi.';
+      }
+      return 'Kod salah atau sudah tamat tempoh. Sila minta kod baharu.';
+    } catch (_) {
+      return 'Tiada sambungan internet. Sila cuba lagi.';
+    }
+  }
+
+  /// Tukar kata laluan pengguna yang sedang log masuk.
+  Future<String?> updatePassword(String newPassword) async {
+    try {
+      await _auth.updateUser(UserAttributes(password: newPassword));
+      return null;
+    } on AuthException catch (e) {
+      if (e.code == 'same_password') {
+        return 'Kata laluan baharu mesti berbeza daripada kata laluan lama.';
+      }
+      if (e.code == 'weak_password') {
+        return 'Kata laluan terlalu lemah (minimum 6 aksara).';
+      }
+      return 'Kata laluan gagal ditukar. Sila cuba lagi.';
+    } catch (_) {
+      return 'Tiada sambungan internet. Sila cuba lagi.';
+    }
+  }
+
   Future<void> signOut() => _auth.signOut();
 }
 
